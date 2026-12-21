@@ -84,8 +84,12 @@ main { outline: none; }
 .tl-year span { display: inline-block; padding: 3px 18px; border: 1px solid rgba(212, 168, 75, .5); border-radius: 999px; background: var(--bg2); color: var(--gold2); font-family: var(--serif); font-size: 1.05rem; letter-spacing: .08em; }
 .tl-item { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; margin-bottom: 26px; }
 .tl-item::before { content: ""; position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--gold2); border: 2px solid var(--bg); box-shadow: 0 0 0 2px rgba(212, 168, 75, .5), 0 0 16px rgba(212, 168, 75, .5); box-sizing: border-box; }
-.tl-item .sess-date { text-align: right; font-family: var(--serif); font-style: italic; color: var(--gold2); font-size: 1.1rem; }
-.tl-item.flip .sess-date { order: 2; text-align: left; }
+.tl-item .sess-date { font-family: var(--serif); font-style: italic; color: var(--gold2); font-size: 1.1rem; }
+.tl-side { text-align: right; }
+.tl-item.flip .tl-side { order: 2; text-align: left; }
+.tl-item .sess-date { display: block; text-align: inherit; }
+.tl-story p { margin: 8px 0 12px; font-family: var(--serif); line-height: 1.5; color: var(--ink); opacity: .85; overflow-wrap: anywhere; }
+.btn.read-story { display: inline-block; text-decoration: none; border-color: rgba(212, 168, 75, .55); color: var(--gold2); }
 .tests-head { text-align: center; color: var(--mute); font-size: 1rem; margin: 40px 0 18px; }
 #tests { opacity: .75; }
 .tests-toggle { display: block; margin: 18px auto 0; padding: 6px 10px; background: none; border: 0; color: #6f6a79; font: inherit; font-size: .75rem; cursor: pointer; }
@@ -95,7 +99,11 @@ main { outline: none; }
   .tl-year { text-align: left; padding-left: 28px; }
   .tl-item { grid-template-columns: 1fr; gap: 6px; padding-left: 28px; }
   .tl-item::before { left: 8px; top: 12px; }
-  .tl-item .sess-date, .tl-item.flip .sess-date { order: 0; text-align: left; font-size: 1rem; }
+  .tl-side { display: contents; }
+  .tl-item .sess-date { order: 0; text-align: left; font-size: 1rem; }
+  .tl-item .sess { order: 1; }
+  .tl-story { order: 2; text-align: left; }
+  .tl-story p { margin: 4px 0 8px; font-size: .95rem; }
 }
 .sess {
   position: relative; display: block; aspect-ratio: 3 / 2; border-radius: var(--radius); overflow: hidden;
@@ -320,4 +328,12 @@ input[type="file"] { display: block; width: 100%; margin-top: 6px; color: var(--
   .b-head h2::after { content: " \25B4"; font-size: .8em; }
   .basket.open .b-head h2::after { content: " \25BE"; }
   .basket:not(.open) .b-body { display: none; }
+}
+
+/* slideshow on a phone: the title gets its own row, the buttons sit below it */
+@media (max-width: 720px) {
+  .v-top { flex-wrap: wrap; row-gap: 6px; }
+  .v-top h2 { flex: 1 0 100%; }
+  .v-count { margin-right: auto; }
+  .v-story { padding-top: 124px; }
 }

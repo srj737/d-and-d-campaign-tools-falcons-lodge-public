@@ -131,7 +131,11 @@
 
   function timelineItem(s, flip) {
     return h('li', { class: 'tl-item' + (flip ? ' flip' : '') },
-      h('span', { class: 'sess-date' }, fmtDate(s.date)),
+      h('div', { class: 'tl-side' },
+        h('span', { class: 'sess-date' }, fmtDate(s.date)),
+        s.teaser ? h('div', { class: 'tl-story' },             // only sessions with a public write-up have one (publish.py)
+          h('p', null, s.teaser),
+          h('a', { class: 'btn small read-story', href: `#/s/${s.id}/story`, 'aria-label': `Read the story of ${s.title}` }, '📖 Read the story')) : null),
       h('a', { class: 'sess', href: `#/s/${s.id}` },
         s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
         h('span', { class: 'badge' }, `✦ ${s.count} ${s.count === 1 ? 'scene' : 'scenes'}`),
@@ -186,7 +190,7 @@
   /* ------------------------------------------------------------ slideshow viewer */
   const V = { open: false, session: null, i: 0, timer: null, idle: null, returnFocus: null };
 
-  async function openViewer(sid, start) {
+  async function openViewer(sid, start, story) {
     const box = $('#viewer');
     let session;
     try { session = await getJson(`data/sessions/${sid}/session.json`); }
@@ -204,7 +208,7 @@
       h('div', { class: 'v-top' },
         h('h2', null, session.title, session.date ? h('span', { class: 'v-date' }, fmtDate(session.date)) : null),
         h('span', { class: 'v-count', id: 'v-count', 'aria-live': 'polite' }),
-        h('button', { class: 'btn ghost small', id: 'v-story-btn', hidden: true, 'aria-expanded': 'false', title: 'Read the write-up (r)', onclick: toggleStory }, 'Story'),
+        h('button', { class: 'btn primary small', id: 'v-story-btn', hidden: true, 'aria-expanded': 'false', title: 'Read the write-up (r)', onclick: toggleStory }, storyLabel(false)),
         h('button', { class: 'icon-btn', id: 'v-play', 'aria-label': 'Autoplay', 'aria-pressed': 'false', title: 'Autoplay (space)', onclick: toggleAuto }, '▶'),
         h('button', { class: 'icon-btn', 'aria-label': 'Full screen', title: 'Full screen (f)', onclick: toggleFull }, '⛶'),
         h('button', { class: 'icon-btn', id: 'v-close', 'aria-label': 'Close slideshow', title: 'Close (esc)', onclick: closeViewer }, '✕')),
@@ -215,7 +219,7 @@
         h('button', { class: 'icon-btn v-nav next', 'aria-label': 'Next image', onclick: () => go(1) }, '›')),
       h('div', { class: 'v-cap' }, h('p', { id: 'v-text' }), h('div', { class: 'v-dots', id: 'v-dots' })));
     show(Math.min(Math.max(start || 0, 0), session.images.length - 1), true);
-    loadStory(session);
+    loadStory(session, story);
     $('#v-close').focus();
     document.addEventListener('keydown', onKey);
     box.addEventListener('mousemove', wake);
@@ -259,7 +263,8 @@
   const go = (d) => { show(V.i + d); restartAuto(); };
 
   /* the session write-up, published next to session.json; the Story button only appears if it exists */
-  async function loadStory(session) {
+  const storyLabel = (open) => (open ? 'Close story' : '📖 Read the story');
+  async function loadStory(session, openNow) {
     if (session.writeup_public !== true) return;
     try {
       const res = await fetch(`data/sessions/${session.id}/writeup.md`, { cache: 'no-store' });
@@ -270,6 +275,7 @@
       $('#viewer').append(h('div', { class: 'v-story', id: 'v-story', hidden: true, role: 'region', 'aria-label': 'Session write-up' },
         h('div', { class: 'v-story-inner' }, h('h2', null, session.title), h('p', { class: 'muted small' }, 'The write-up this session was illustrated from.'), paras)));
       $('#v-story-btn').hidden = false;
+      if (openNow) toggleStory(true);
     } catch { /* no write-up: no button */ }
   }
   function toggleStory(force) {
@@ -278,7 +284,7 @@
     const open = typeof force === 'boolean' ? force : panel.hidden;
     panel.hidden = !open;
     btn.setAttribute('aria-expanded', String(open));
-    btn.textContent = open ? 'Close story' : 'Story';
+    btn.textContent = storyLabel(open);
     if (open) panel.querySelector('.v-story-inner').scrollTop = 0;
     return open;
   }
@@ -1601,7 +1607,7 @@
         h('p', { class: 'muted' }, 'The original text this session was made from. Editing it is free and does not change the scenes or images already made. It is used the next time you refine scenes. '
           + 'It stays private in the studio repository unless you tick the box below.'),
         h('label', null, 'Write-up text', ta), count,
-        h('label', { class: 'check', style: 'margin:0 0 6px' }, pub, 'Show this write-up in the public gallery (a "Story" button in the slideshow)'),
+        h('label', { class: 'check', style: 'margin:0 0 6px' }, pub, 'Show this write-up in the public gallery (its opening lines on the timeline, and a "Read the story" button)'),
         h('p', { class: 'muted small' }, 'Once published it stays in the public repository\'s history, even if you untick this later.'),
         h('div', { class: 'sticky-bar' }, save));
     }).catch(() => {
@@ -1616,7 +1622,7 @@
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
     if (parts[0] === 's' && parts[1]) {
       teardownViewer();
-      showGallery().then(() => openViewer(parts[1], (parseInt(parts[2], 10) || 1) - 1));
+      showGallery().then(() => openViewer(parts[1], (parseInt(parts[2], 10) || 1) - 1, parts[2] === 'story'));
       return;
     }
     teardownViewer();
