@@ -115,10 +115,11 @@ main { outline: none; }
 .sess:hover { transform: translateY(-3px) rotate(-.4deg); border-color: rgba(212, 168, 75, .6); box-shadow: 0 10px 28px rgba(0, 0, 0, .45), 0 0 0 1px rgba(212, 168, 75, .15); }
 @media (prefers-reduced-motion: reduce) { .sess, .sess:hover { transition: none; transform: none; } }
 .sess img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease; z-index: -2; }
-.sess::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, rgba(8, 7, 12, .92) 0%, rgba(8, 7, 12, .2) 55%, transparent); }
+.sess::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, rgba(8, 7, 12, .95) 0%, rgba(8, 7, 12, .78) 24%, rgba(8, 7, 12, .15) 52%, transparent 70%); }
 .sess:hover img { transform: scale(1.05); }
 .sess-meta { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 18px; }
-.sess-meta h3 { margin: 0 0 2px; font-size: 1.15rem; text-shadow: 0 1px 8px rgba(0, 0, 0, .7); }
+.sess-meta h3 { margin: 0; font-size: clamp(1.55rem, 2.6vw, 2.05rem); line-height: 1.12; color: var(--gold2); text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 4px rgba(0, 0, 0, .9), 0 0 22px rgba(0, 0, 0, .8);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: .12em; }
 .sess-meta span { color: var(--mute); font-size: .85rem; }
 .badge { position: absolute; top: 12px; right: 12px; background: rgba(13, 12, 17, .8); border: 1px solid var(--line); color: var(--gold2); padding: 3px 10px; border-radius: 999px; font-size: .78rem; }
 .empty { font-family: var(--serif); font-style: italic; border: 1px dashed rgba(212, 168, 75, .4); border-radius: var(--radius); padding: 40px 24px; text-align: center; color: var(--mute); }
