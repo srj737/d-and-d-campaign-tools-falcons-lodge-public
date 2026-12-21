@@ -117,8 +117,11 @@ main { outline: none; }
 .sess img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease; z-index: -2; }
 .sess::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, rgba(8, 7, 12, .95) 0%, rgba(8, 7, 12, .78) 24%, rgba(8, 7, 12, .15) 52%, transparent 70%); }
 .sess:hover img { transform: scale(1.05); }
+.sess:hover h3, .sess:focus-visible h3 { color: #fff3c9; }
 .sess-meta { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 18px; }
-.sess-meta h3 { margin: 0; font-size: clamp(1.55rem, 2.6vw, 2.05rem); line-height: 1.12; color: var(--gold2); text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 4px rgba(0, 0, 0, .9), 0 0 22px rgba(0, 0, 0, .8);
+/* shadow and glow sit on the wrapper: the title clips its overflow, which would cut them off in a box */
+.sess-meta { filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .95)) drop-shadow(0 0 10px rgba(255, 170, 40, .5)); }
+.sess-meta h3 { margin: 0; font-size: clamp(1.65rem, 2.8vw, 2.25rem); font-weight: 700; line-height: 1.12; color: #ffe08a; text-wrap: balance; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: .12em; }
 .sess-meta span { color: var(--mute); font-size: .85rem; }
 .badge { position: absolute; top: 12px; right: 12px; background: rgba(13, 12, 17, .8); border: 1px solid var(--line); color: var(--gold2); padding: 3px 10px; border-radius: 999px; font-size: .78rem; }
