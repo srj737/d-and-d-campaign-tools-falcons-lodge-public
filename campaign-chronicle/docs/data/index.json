@@ -1,6 +1,16 @@
 {
   "sessions": [
     {
+      "id": "2026-10-31-kadrack-s-last-stand-huow",
+      "title": "Kadrack's Last Stand",
+      "date": "2026-10-31",
+      "status": "done",
+      "count": 6,
+      "cover": "images/2026-10-31-kadrack-s-last-stand-huow/01-s1-61309-72af.jpg",
+      "updated": "2026-12-21T13:56:47Z",
+      "thumb": "thumbs/2026-10-31-kadrack-s-last-stand-huow/01-s1-61309-72af.jpg"
+    },
+    {
       "id": "2026-11-21-test3-dudgeon-manor-fzwy",
       "title": "Kadrack's Mountain Top Hospice",
       "date": "2026-09-26",
