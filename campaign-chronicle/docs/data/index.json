@@ -1,6 +1,26 @@
 {
   "sessions": [
     {
+      "id": "2026-11-19-test2-dudgeon-manor-complete-0jzn",
+      "title": "TEST2 - Dudgeon Manor Complete",
+      "date": "2026-11-19",
+      "status": "done",
+      "count": 5,
+      "cover": "images/2026-11-19-test2-dudgeon-manor-complete-0jzn/01-s1-16398.jpg",
+      "updated": "2026-11-19T19:44:57Z",
+      "thumb": "thumbs/2026-11-19-test2-dudgeon-manor-complete-0jzn/01-s1-16398.jpg"
+    },
+    {
+      "id": "2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay",
+      "title": "TEST1 - Dudgeon Manor (26th Sept 2026)",
+      "date": "2026-11-18",
+      "status": "done",
+      "count": 3,
+      "cover": "images/2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay/01-s2-29005.jpg",
+      "updated": "2026-11-19T18:59:42Z",
+      "thumb": "thumbs/2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay/01-s2-29005.jpg"
+    },
+    {
       "id": "2026-10-31-kadrack-s-last-stand-huow",
       "title": "Kadrack's Last Stand",
       "date": "2026-10-31",
@@ -29,26 +49,6 @@
       "cover": "images/2026-08-10-pip-s-rescue-at-ghostly-mansio-7die/06-s1-68488-9139.jpg",
       "updated": "2026-12-21T16:00:13Z",
       "thumb": "thumbs/2026-08-10-pip-s-rescue-at-ghostly-mansio-7die/06-s1-68488-9139.jpg"
-    },
-    {
-      "id": "2026-11-19-test2-dudgeon-manor-complete-0jzn",
-      "title": "TEST2 - Dudgeon Manor Complete",
-      "date": "2026-11-19",
-      "status": "done",
-      "count": 5,
-      "cover": "images/2026-11-19-test2-dudgeon-manor-complete-0jzn/01-s1-16398.jpg",
-      "updated": "2026-11-19T19:44:57Z",
-      "thumb": "thumbs/2026-11-19-test2-dudgeon-manor-complete-0jzn/01-s1-16398.jpg"
-    },
-    {
-      "id": "2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay",
-      "title": "TEST1 - Dudgeon Manor (26th Sept 2026)",
-      "date": "2026-11-18",
-      "status": "done",
-      "count": 3,
-      "cover": "images/2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay/01-s2-29005.jpg",
-      "updated": "2026-11-19T18:59:42Z",
-      "thumb": "thumbs/2026-11-18-d-d-write-up-dudgeon-manor-26t-8eay/01-s2-29005.jpg"
     }
   ]
 }

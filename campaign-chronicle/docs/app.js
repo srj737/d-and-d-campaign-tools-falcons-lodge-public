@@ -122,6 +122,32 @@
   let indexReady = getJson('data/index.json');
   indexReady.catch(() => {});
 
+  /* A session is a test when its title starts with "TEST", optionally numbered ("TEST2 - Dudgeon Manor"; not "Test of Courage").
+     Tests stay out of the gallery unless you ask for them with the small link at the bottom; this browser remembers. */
+  const isTest = (s) => /^test(\s*\d+\b|\s*[-:\u2013\u2014(]|\s*$)/i.test(String(s.title || '').trim());
+  /* back in time: newest session date first, tests after the real ones */
+  const byTime = (list) => [...list].sort((a, b) => (isTest(a) - isTest(b))
+    || String(b.date || '').localeCompare(String(a.date || '')) || String(b.updated || '').localeCompare(String(a.updated || '')));
+
+  function timelineItem(s, flip) {
+    return h('li', { class: 'tl-item' + (flip ? ' flip' : '') },
+      h('span', { class: 'sess-date' }, fmtDate(s.date)),
+      h('a', { class: 'sess', href: `#/s/${s.id}` },
+        s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
+        h('span', { class: 'badge' }, `✦ ${s.count} ${s.count === 1 ? 'scene' : 'scenes'}`),
+        h('div', { class: 'sess-meta' }, h('h3', null, s.title))));
+  }
+  function timeline(list) {
+    const items = [];
+    let year = null, n = 0;
+    for (const s of list) {
+      const y = String(s.date || '').slice(0, 4);
+      if (y !== year) { year = y; items.push(h('li', { class: 'tl-year' }, h('span', null, y || 'Undated'))); }
+      items.push(timelineItem(s, n++ % 2 === 1));
+    }
+    return h('ol', { class: 'timeline' }, items);
+  }
+
   async function showGallery() {
     setNav('gallery');
     if (galleryShown) return;
@@ -129,23 +155,31 @@
     app.replaceChildren(h('div', { class: 'wrap' }, h('p', { class: 'muted' }, 'Unrolling the scrolls…')));
     let list = [];
     try { const got = indexReady || getJson('data/index.json'); indexReady = null;      // the head start is used once; later visits fetch fresh
-      list = (await got).sessions.filter((s) => s.count > 0); }
+      list = byTime((await got).sessions.filter((s) => s.count > 0)); }
     catch { /* shows empty state */ }
-    const grid = list.length
-      ? h('div', { class: 'grid' }, list.map((s) =>
-        h('a', { class: 'sess', href: `#/s/${s.id}` },
-          s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
-          h('span', { class: 'badge' }, `✦ ${s.count} ${s.count === 1 ? 'scene' : 'scenes'}`),
-          h('div', { class: 'sess-meta' }, h('h3', null, s.title), h('span', { class: 'sess-date' }, fmtDate(s.date))))))
-      : h('div', { class: 'empty' },
-        h('p', null, 'The scrolls are still blank. No tales have been illustrated yet.'),
-        h('a', { href: '#/workshop' }, 'Visit the workshop to conjure the first one'));
+    const tests = list.filter(isTest), real = list.filter((s) => !isTest(s));
+    const tales = h('div', { id: 'tales' });
+    const toggle = tests.length ? h('button', { class: 'tests-toggle', id: 'tests-toggle', type: 'button', onclick: () => {
+      store.set('dnd_show_tests', store.get('dnd_show_tests') === '1' ? '0' : '1'); draw();
+    } }) : null;
+    function draw() {
+      const on = store.get('dnd_show_tests') === '1';
+      tales.replaceChildren(...[
+        real.length ? timeline(real) : h('div', { class: 'empty' },
+          h('p', null, 'The scrolls are still blank. No tales have been illustrated yet.'),
+          h('a', { href: '#/workshop' }, 'Visit the workshop to conjure the first one')),
+        on && tests.length ? h('section', { id: 'tests', 'aria-label': 'Test sessions' }, h('h2', { class: 'tests-head' }, 'Test sessions'), timeline(tests)) : null,
+      ].filter(Boolean));
+      if (toggle) { toggle.textContent = on ? 'hide tests' : 'show tests'; toggle.setAttribute('aria-expanded', String(on)); }
+    }
+    draw();
     app.replaceChildren(h('div', { class: 'wrap' },
       h('div', { class: 'hero' }, h('h1', null, 'The Chronicle'),
-        h('p', null, 'Pick a tale to relive it as a slideshow.'),
+        h('p', null, 'Travel back through our tales. Pick one to relive it as a slideshow.'),
         h('div', { class: 'flourish', 'aria-hidden': 'true' }, h('span', null, '✦'))),
-      grid,
-      h('p', { class: 'gallery-foot' }, 'Told from memory, as the best tales are. Details of events may differ from how they truly unfolded.')));
+      tales,
+      h('p', { class: 'gallery-foot' }, 'Told from memory, as the best tales are. Details of events may differ from how they truly unfolded.'),
+      toggle));
     galleryShown = true;
   }
 
@@ -178,8 +212,8 @@
         h('img', { id: 'v-img', alt: '' }),
         h('p', { class: 'v-err', id: 'v-err', hidden: true, role: 'status' }, 'This picture could not be loaded. Check your connection, then press the arrow or reload the page.'),
         h('button', { class: 'icon-btn v-nav prev', 'aria-label': 'Previous image', onclick: () => go(-1) }, '‹'),
-        h('button', { class: 'icon-btn v-nav next', 'aria-label': 'Next image', onclick: () => go(1) }, '›'),
-        h('div', { class: 'v-cap' }, h('p', { id: 'v-text' }), h('div', { class: 'v-dots', id: 'v-dots' }))));
+        h('button', { class: 'icon-btn v-nav next', 'aria-label': 'Next image', onclick: () => go(1) }, '›')),
+      h('div', { class: 'v-cap' }, h('p', { id: 'v-text' }), h('div', { class: 'v-dots', id: 'v-dots' })));
     show(Math.min(Math.max(start || 0, 0), session.images.length - 1), true);
     loadStory(session);
     $('#v-close').focus();
@@ -568,7 +602,7 @@
         setBanner('ok', `${label}: done.`);
         setBusy(false);
         if (step === 'delete') location.hash = '#/workshop';
-        else if (step === 'reference' || step === 'reorder' || step === 'balance') { if (step === 'reference') dropRefPictures(); await showWorkshop(null, true); }
+        else if (step === 'reference' || step === 'balance') { if (step === 'reference') dropRefPictures(); await showWorkshop(null, true); }
         else if (step !== 'parse') await showWorkshop(sid, true);   // a new session loads via the hash change
         return true;
       }
@@ -711,39 +745,14 @@
             + (r.ratio != null ? ` · ${r.ratio.toFixed(2)}×` : ''))))) ) : null);
   }
 
-  /* the sessions list, with arrows to arrange the order the gallery shows them in */
+  /* the sessions list, in the same order as the gallery's timeline */
   function sessionsPanel(sessions) {
-    const order = sessions.map((x) => x.id);
-    const byId = new Map(sessions.map((x) => [x.id, x]));
-    const orig = JSON.stringify(order);
-    const list = h('div', { class: 'list sortable' });
-    const save = h('button', { class: 'btn primary act', id: 'sess-save', type: 'button', 'data-off': '1', disabled: true, onclick: async () => {
-      await runStep('reorder', 'sessions', { ids: order }, 'Saving order');
-    } }, 'Save order');
-    function draw() {
-      list.replaceChildren(...order.map((id, i) => {
-        const x = byId.get(id);
-        return h('div', { class: 'sess-row', 'data-id': id },
-          h('a', { href: `#/workshop/${id}` },
-            h('span', null, h('b', null, x.title), ' ', h('span', { class: 'muted small' }, fmtDate(x.date))),
-            h('span', { class: 'chip ' + (x.count ? 'gold' : '') }, x.count ? `${x.count} images` : x.status)),
-          h('span', { class: 'movers' },
-            h('button', { class: 'btn ghost small', type: 'button', disabled: i === 0, 'aria-label': `Move ${x.title} earlier`, onclick: () => move(i, -1) }, '↑'),
-            h('button', { class: 'btn ghost small', type: 'button', disabled: i === order.length - 1, 'aria-label': `Move ${x.title} later`, onclick: () => move(i, 1) }, '↓')));
-      }));
-    }
-    function move(i, d) {
-      const j = i + d;
-      if (j < 0 || j >= order.length) return;
-      [order[i], order[j]] = [order[j], order[i]];
-      draw();
-      const dirty = JSON.stringify(order) !== orig;
-      save.dataset.off = dirty ? '0' : '1'; save.disabled = W.busy || !dirty;
-    }
-    draw();
     return h('div', { class: 'panel' }, h('h2', null, 'Sessions'),
-      h('p', { class: 'muted small' }, 'The gallery shows sessions in this order. New sessions start at the top. Use the arrows to rearrange, then save. To change a session\'s date, open it and press "Rename / change date".'),
-      list, h('div', { class: 'row', style: 'margin-top:12px' }, save));
+      h('p', { class: 'muted small' }, 'Newest session date first, like the gallery\'s timeline. To move a session, open it and press "Rename / change date". A title starting with "TEST" keeps a session out of the gallery unless someone presses "show tests" at the bottom of it.'),
+      h('div', { class: 'list' }, byTime(sessions).map((x) => h('div', { class: 'sess-row', 'data-id': x.id },
+        h('a', { href: `#/workshop/${x.id}` },
+          h('span', null, h('b', null, x.title), ' ', h('span', { class: 'muted small' }, fmtDate(x.date))),
+          h('span', { class: 'chip ' + (x.count ? 'gold' : '') }, x.count ? `${x.count} images` : x.status))))));
   }
 
   function charsPanel() {
