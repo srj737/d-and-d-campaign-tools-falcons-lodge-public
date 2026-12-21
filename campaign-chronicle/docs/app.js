@@ -263,7 +263,7 @@
   const go = (d) => { show(V.i + d); restartAuto(); };
 
   /* the session write-up, published next to session.json; the Story button only appears if it exists */
-  const storyLabel = (open) => (open ? 'Close story' : '📖 Read the story');
+  const storyLabel = (open) => (open ? `🖼️ See ${V.session.images.length === 1 ? 'the picture' : V.session.images.length + ' pictures'}` : '📖 Read the story');
   async function loadStory(session, openNow) {
     if (session.writeup_public !== true) return;
     try {
@@ -273,7 +273,8 @@
       if (!text || !V.open || V.session !== session) return;
       const paras = text.split(/\n\s*\n/).map((p) => h('p', null, p.trim()));
       $('#viewer').append(h('div', { class: 'v-story', id: 'v-story', hidden: true, role: 'region', 'aria-label': 'Session write-up' },
-        h('div', { class: 'v-story-inner' }, h('h2', null, session.title), h('p', { class: 'muted small' }, 'The write-up this session was illustrated from.'), paras)));
+        h('div', { class: 'v-story-inner' }, h('h2', null, session.title), h('p', { class: 'muted small' }, 'The write-up this session was illustrated from.'), paras,
+        h('div', { class: 'v-story-end' }, h('button', { class: 'btn primary', id: 'v-story-end', type: 'button', onclick: () => { toggleStory(false); $('#v-story-btn').focus(); } }, storyLabel(true))))));
       $('#v-story-btn').hidden = false;
       if (openNow) toggleStory(true);
     } catch { /* no write-up: no button */ }
@@ -283,6 +284,7 @@
     if (!panel) return false;
     const open = typeof force === 'boolean' ? force : panel.hidden;
     panel.hidden = !open;
+    $('#viewer').classList.toggle('reading', open);          // the title bar, with the way to the pictures, stays put while reading
     btn.setAttribute('aria-expanded', String(open));
     btn.textContent = storyLabel(open);
     if (open) panel.querySelector('.v-story-inner').scrollTop = 0;
@@ -336,7 +338,7 @@
     const box = $('#viewer');
     box.hidden = true;
     box.replaceChildren();
-    box.classList.remove('idle');
+    box.classList.remove('idle', 'reading');
     box.removeEventListener('mousemove', wake);
     box.removeEventListener('touchstart', onTouchStart);
     box.removeEventListener('touchend', onTouchEnd);

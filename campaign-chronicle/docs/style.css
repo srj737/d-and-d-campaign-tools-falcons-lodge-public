@@ -141,14 +141,16 @@ main { outline: none; }
 .v-dots button { width: 9px; height: 9px; padding: 0; border-radius: 50%; border: 0; background: #4a4458; cursor: pointer; }
 .v-dots button[aria-current="true"] { background: var(--gold2); transform: scale(1.25); }
 .v-story { position: absolute; inset: 0; z-index: 4; background: rgba(5, 4, 8, .96); overflow-y: auto; padding: 72px clamp(16px, 6vw, 80px) 48px; }
+.viewer.reading .v-top { background: #050408; }
 .v-story[hidden] { display: none; }
 .v-story-inner { max-width: 68ch; margin: 0 auto; }
 .v-story-inner p { font-family: var(--serif); font-size: 1.08rem; line-height: 1.7; white-space: pre-wrap; }
+.v-story-end { margin-top: 36px; text-align: center; }
 .v-story-inner p.muted { font-family: var(--sans); font-style: italic; white-space: normal; }
 .v-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; }
 .v-nav.prev { left: 12px; }
 .v-nav.next { right: 12px; }
-.viewer.idle .v-top, .viewer.idle .v-cap, .viewer.idle .v-nav { opacity: 0; pointer-events: none; }
+.viewer.idle:not(.reading) .v-top, .viewer.idle .v-cap, .viewer.idle .v-nav { opacity: 0; pointer-events: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .15); background: rgba(20, 18, 25, .7); color: var(--ink); cursor: pointer; display: grid; place-items: center; font-size: 1.2rem; }
 .icon-btn:hover { border-color: var(--gold); color: var(--gold2); }
 .icon-btn[aria-pressed="true"] { color: #1a1405; background: var(--gold); border-color: var(--gold); }
