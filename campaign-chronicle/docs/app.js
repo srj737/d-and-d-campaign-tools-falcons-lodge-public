@@ -357,7 +357,6 @@
   const W = { cfg: null, usage: null, index: null, refs: [], sid: null, session: null, stage: 'scenes',
               selected: new Set(), busy: false, banner: null, dry: false, loadedFor: null, view: null };
 
-  const imgCost = (q) => W.cfg.prices.image_usd[q || W.cfg.image_quality] || 0.1;
   const refCost = () => W.cfg.prices.reference_image_usd || 0;
 
   /* reference pictures live in references/<folder>/<name>.png; the ids used everywhere are "folder/name.png" */
@@ -434,8 +433,10 @@
     if (W.busy && !force) return;
     app.replaceChildren(h('div', { class: 'wrap' }, h('p', { class: 'muted' }, 'Loading workshop…')));
     try {
-      const [cfg, usage, index] = await Promise.all([
-        repoJson(P.base + 'config.json'), repoJson(P.base + 'docs/data/usage.json'), repoJson(P.base + 'docs/data/index.json')]);
+      const [cfg, usage, index, balance] = await Promise.all([
+        repoJson(P.base + 'config.json'), repoJson(P.base + 'docs/data/usage.json'), repoJson(P.base + 'docs/data/index.json'),
+        repoJson(P.base + 'docs/data/balance.json').catch(() => null)]);
+      W.balance = balance || {};
       if (!cfg) throw new Error('config.json was not found in the repository.');
       W.cfg = cfg; W.usage = usage || { spent_usd: 0, budget_usd: cfg.caps.monthly_budget_usd };
       W.index = index || { sessions: [] };
@@ -567,7 +568,7 @@
         setBanner('ok', `${label}: done.`);
         setBusy(false);
         if (step === 'delete') location.hash = '#/workshop';
-        else if (step === 'reference' || step === 'reorder') { if (step === 'reference') dropRefPictures(); await showWorkshop(null, true); }
+        else if (step === 'reference' || step === 'reorder' || step === 'balance') { if (step === 'reference') dropRefPictures(); await showWorkshop(null, true); }
         else if (step !== 'parse') await showWorkshop(sid, true);   // a new session loads via the hash change
         return true;
       }
@@ -623,11 +624,91 @@
       h('div', { class: 'row' }, go, h('span', { class: 'muted small' }, 'Costs a few cents. No images are made yet.')));
     return h('div', null,
       h('div', { class: 'tabs home-tabs', role: 'tablist' },
-        tabBtn('new', 'New session'), tabBtn('sessions', `Sessions (${sessions.length})`), tabBtn('references', 'Reference pictures')),
+        tabBtn('new', 'New session'), tabBtn('sessions', `Sessions (${sessions.length})`), tabBtn('references', 'Reference pictures'), tabBtn('spending', 'Spending')),
       tab === 'new' ? newPanel
         : tab === 'references' ? charsPanel()
+          : tab === 'spending' ? spendingPanel()
           : sessions.length ? sessionsPanel(sessions)
             : h('div', { class: 'panel' }, h('h2', null, 'Sessions'), h('p', { class: 'muted' }, 'No sessions yet. Start one under "New session".')));
+  }
+
+  /* ---- Spending tab: balances you copy from the billing pages, our estimate since, and the providers' own figures ---- */
+  const PROVIDER_INFO = {
+    anthropic: { name: 'Claude (Anthropic)', where: 'Claude Console → Settings → Billing', key: 'ANTHROPIC_ADMIN_KEY',
+                 prices: 'claude_input_per_mtok and claude_output_per_mtok' },
+    openai: { name: 'OpenAI (images)', where: 'OpenAI Platform → Settings → Billing', key: 'OPENAI_ADMIN_KEY',
+              prices: 'the image prices' },
+  };
+  const pctOff = (r) => Math.round(Math.abs(r - 1) * 100);
+  /* real ÷ estimate over every finished period and the provider's whole days, weighted by money */
+  function overallRatio(provider, b) {
+    let real = 0, est = 0;
+    for (const row of (W.balance.history || [])) if (row.provider === provider && row.ratio != null) { real += row.real_usd; est += row.estimated_usd; }
+    if (est > 0) return { ratio: real / est, from: 'your saved balances' };
+    if (b && b.live_ratio != null) return { ratio: b.live_ratio, from: `${PROVIDER_INFO[provider].name.split(' ')[0]}'s cost report` };
+    return null;
+  }
+  function advice(provider, r) {
+    if (!r) return h('p', { class: 'muted small' }, 'Not enough spending yet to compare. Save the balance again after a few sessions (or add the admin key below).');
+    const info = PROVIDER_INFO[provider];
+    const x = `Real cost is ${r.ratio.toFixed(2)}× our estimate (from ${r.from}). `;
+    if (r.ratio > 1.05) return h('p', { class: 'note err' }, x + `The estimates are too low, so the budget caps let through more than they should. Raise ${info.prices} in config.json by about ${pctOff(r.ratio)}%.`);
+    if (r.ratio < 0.95) return h('p', { class: 'note ok' }, x + `The estimates are about ${pctOff(r.ratio)}% on the cautious side, which is the safe direction. Lower ${info.prices} in config.json only if the caps get in your way.`);
+    return h('p', { class: 'note ok' }, x + 'The estimates are close. Nothing to change.');
+  }
+  function providerCard(provider) {
+    const info = PROVIDER_INFO[provider];
+    const b = W.balance[provider];
+    const act = (b && b.actual) || {};
+    const real = act.status === 'ok' ? act.since_usd : null;
+    const facts = !b ? [h('p', { class: 'muted' }, 'No balance saved yet.')] : [
+      h('div', { class: 'two' },
+        h('div', null, h('div', { class: 'muted small' }, 'Saved balance'), h('b', null, money(b.saved_usd)), ' ',
+          h('span', { class: 'muted small' }, when(b.saved_at) + (b.note ? ` · ${b.note}` : ''))),
+        h('div', null, h('div', { class: 'muted small' }, 'Estimated left'), h('b', { class: b.left_usd < 2 ? 'warn-text' : '' }, money(b.left_usd)))),
+      h('div', { class: 'two', style: 'margin-top:8px' },
+        h('div', null, h('div', { class: 'muted small' }, 'Spent since (our estimate)'), h('b', null, money(b.estimated_since_usd))),
+        h('div', null, h('div', { class: 'muted small' }, `Spent since (${info.name.split(' ')[0]}'s own figure)`),
+          real != null ? h('span', null, h('b', null, money(real)), ' ', h('span', { class: 'muted small' }, `checked ${when(act.checked_at)}`))
+            : act.status === 'error' ? h('span', { class: 'note err small' }, `Check failed: ${act.error || 'unknown error'}`)
+              : act.status === 'no_key' ? h('span', { class: 'muted small' }, `Not set up: add the ${info.key} secret (see the README).`)
+                : h('span', { class: 'muted small' }, 'Not checked yet.'))),
+      advice(provider, overallRatio(provider, b)),
+    ];
+    const bal = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '0.00', 'aria-label': `${info.name} balance now` });
+    const added = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '0.00', 'aria-label': `${info.name} credit added since last save` });
+    const note = h('input', { type: 'text', maxlength: '80', placeholder: 'optional, e.g. after $10 top-up', 'aria-label': 'Note' });
+    const save = h('button', { class: 'btn primary act', type: 'button', onclick: async () => {
+      const v = bal.value.trim();
+      if (v === '' || !(Number(v) >= 0)) { setBanner('err', `Enter the ${info.name} balance shown on its billing page.`); return; }
+      if (b && !added.value.trim() && Number(v) > b.left_usd + 0.5
+          && !confirm('That is more than the estimated balance left. If you topped up, put the amount under "Added since last save" so the comparison stays right.\n\nSave anyway?')) return;
+      await runStep('balance', 'balance', { action: 'save', provider, balance_usd: v, added_usd: added.value.trim(), note: note.value.trim() }, `Saving ${info.name} balance`);
+    } }, 'Save balance');
+    return h('div', { class: 'panel', 'data-provider': provider },
+      h('h2', null, info.name), ...facts,
+      h('h3', { style: 'margin:14px 0 6px' }, 'Save the current balance'),
+      h('p', { class: 'muted small' }, `Copy the credit balance from ${info.where}. Best right after a top-up, or before and after a session.`),
+      h('div', { class: 'two' }, h('label', null, 'Balance now ($)', bal), b ? h('label', null, 'Added since last save ($)', added) : h('span')),
+      h('label', null, 'Note', note),
+      h('div', { class: 'row' }, save));
+  }
+  function spendingPanel() {
+    const rows = (W.balance.history || []).slice(-10).reverse();
+    const check = h('button', { class: 'btn ghost act', type: 'button',
+      onclick: () => runStep('balance', 'balance', { action: 'check' }, 'Checking real costs') }, 'Check real costs now');
+    return h('div', null,
+      h('div', { class: 'panel' }, h('h2', null, 'Spending'),
+        h('p', { class: 'muted small' }, 'The budget caps work from our own estimates. Save your real balances here now and then, and the Workshop compares what was really charged with what it estimated, so the prices in config.json can be corrected. '
+          + 'After each paid run it also asks the providers for their own figures, if their admin keys are set up. Those figures can lag by a few minutes to a few hours, and include anything else using the same account.'),
+        h('div', { class: 'row' }, check, h('span', { class: 'muted small' }, 'Free.'))),
+      providerCard('anthropic'), providerCard('openai'),
+      rows.length ? h('div', { class: 'panel' }, h('h2', null, 'Between saved balances'),
+        h('div', { class: 'list', id: 'balance-history' }, rows.map((r) => h('div', { class: 'sess-row' },
+          h('span', null, h('b', null, PROVIDER_INFO[r.provider] ? PROVIDER_INFO[r.provider].name.split(' ')[0] : r.provider), ' ',
+            h('span', { class: 'muted small' }, `${when(r.from)} → ${when(r.to)}`)),
+          h('span', { class: 'muted small' }, `real ${money(r.real_usd)} · estimated ${money(r.estimated_usd)}`
+            + (r.ratio != null ? ` · ${r.ratio.toFixed(2)}×` : ''))))) ) : null);
   }
 
   /* the sessions list, with arrows to arrange the order the gallery shows them in */
@@ -1010,7 +1091,7 @@
     const defQuality = gen ? C.image_quality : C.refine_quality;
     const defComp = gen ? (C.image_compression ?? 85) : (C.refine_compression ?? 100);
     const models = [...new Set([defModel, ...((gen ? C.generate_models : C.refine_models) || []), C.image_model])];
-    const priceOf = (m) => (m !== C.image_model && (C.prices.image_usd_by_model || {})[m]) || C.prices.image_usd;
+    const priceOf = (m) => (C.prices.image_usd_by_model || {})[m] || C.prices.image_usd;
     const levels = (m) => Object.keys(priceOf(m)).filter((k) => k[0] !== '_');
     const model = h('select', { id: `${kind}-model`, 'aria-label': 'Image model' }, models.map((m) =>
       h('option', Object.assign({ value: m }, m === defModel ? { selected: true } : {}), m)));
