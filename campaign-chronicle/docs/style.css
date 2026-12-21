@@ -150,7 +150,7 @@ main { outline: none; }
 .v-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; }
 .v-nav.prev { left: 12px; }
 .v-nav.next { right: 12px; }
-.viewer.idle:not(.reading) .v-top, .viewer.idle .v-cap, .viewer.idle .v-nav { opacity: 0; pointer-events: none; }
+.viewer.idle:not(.reading) .v-top, .viewer.idle .v-cap { opacity: 0; pointer-events: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .15); background: rgba(20, 18, 25, .7); color: var(--ink); cursor: pointer; display: grid; place-items: center; font-size: 1.2rem; }
 .icon-btn:hover { border-color: var(--gold); color: var(--gold2); }
 .icon-btn[aria-pressed="true"] { color: #1a1405; background: var(--gold); border-color: var(--gold); }

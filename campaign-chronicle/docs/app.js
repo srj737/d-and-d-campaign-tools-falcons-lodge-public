@@ -293,9 +293,10 @@
 
   function toggleAuto() {
     const btn = $('#v-play');
-    if (V.timer) { clearInterval(V.timer); V.timer = null; btn.setAttribute('aria-pressed', 'false'); btn.textContent = '▶'; return; }
+    if (V.timer) { clearInterval(V.timer); V.timer = null; btn.setAttribute('aria-pressed', 'false'); btn.textContent = '▶'; wake(); return; }
     btn.setAttribute('aria-pressed', 'true'); btn.textContent = '❚❚';
     V.timer = setInterval(() => show(V.i + 1), 7000);
+    wake();
   }
   function restartAuto() {
     if (!V.timer) return;
@@ -310,7 +311,8 @@
     const box = $('#viewer');
     box.classList.remove('idle');
     clearTimeout(V.idle);
-    V.idle = setTimeout(() => box.classList.add('idle'), 3500);
+    /* the title bar and caption only fade during autoplay, and never while the mouse rests on a control; the arrows never do */
+    if (V.timer) V.idle = setTimeout(() => (box.querySelector('.v-top:hover, .v-nav:hover, .v-cap:hover') ? wake() : box.classList.add('idle')), 3500);
   }
   let touchX = null;
   const onTouchStart = (e) => { touchX = e.changedTouches[0].clientX; wake(); };
