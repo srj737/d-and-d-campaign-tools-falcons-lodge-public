@@ -452,7 +452,8 @@
         refView(id) ? h('span', { class: 'view-tag' }, refView(id)) : refNum(id) ? h('span', { class: 'muted small' }, ` #${refNum(id)}`) : null));
   }
 
-  async function showWorkshop(sid, force) {
+  /* quiet: refresh what we know about the session without redrawing the page */
+  async function showWorkshop(sid, force, quiet) {
     setNav('workshop');
     galleryShown = false;
     const app = $('#app');
@@ -465,7 +466,7 @@
       return;
     }
     if (W.busy && !force) return;
-    app.replaceChildren(h('div', { class: 'wrap' }, h('p', { class: 'muted' }, 'Loading workshop…')));
+    if (!quiet) app.replaceChildren(h('div', { class: 'wrap' }, h('p', { class: 'muted' }, 'Loading workshop…')));
     try {
       const [cfg, usage, index, balance] = await Promise.all([
         repoJson(P.base + 'config.json'), repoJson(P.base + 'docs/data/usage.json'), repoJson(P.base + 'docs/data/index.json'),
@@ -474,6 +475,7 @@
       if (!cfg) throw new Error('config.json was not found in the repository.');
       W.cfg = cfg; W.usage = usage || { spent_usd: 0, budget_usd: cfg.caps.monthly_budget_usd };
       W.index = index || { sessions: [] };
+      indexReady = null;                                // the gallery should fetch its list afresh after a visit here
       W.refs = await listRefs(cfg);
       if (sid) {
         const knownIds = new Set(W.loadedFor === sid && W.session ? W.session.scenes.map((x) => x.id) : []);
@@ -495,8 +497,18 @@
       } else { W.session = null; }
       W.sid = sid || null;
       W.loadedFor = sid || null;
-      paint();
+      if (sid) {
+        basketLoad(sid);
+        if (B.sent && !W.busy) {                         // sent before a reload, or contact was lost: see what became of it
+          await basketSettle().catch(() => null);
+          if (B.sent && Date.now() - B.sent.at > 40 * 60 * 1000) { B.sent = null; basketSave(); }      // no run can still be going by then
+        }
+        const gone = basketFix(W.session);
+        if (gone) setBanner('err', `${gone} waiting change${gone === 1 ? ' was' : 's were'} taken out of the basket, because the picture is no longer there.`);
+      }
+      if (quiet) drawBasket(); else paint();
     } catch (e) {
+      if (quiet) return;
       app.replaceChildren(h('div', { class: 'wrap' }, h('div', { class: 'panel' },
         h('h2', null, 'Could not load the workshop'),
         h('p', { class: 'note err' }, e.message || String(e)),
@@ -508,7 +520,10 @@
 
   function paint() {
     $('#app').replaceChildren(h('div', { class: 'wrap' }, strip(), banner(), W.sid ? sessionView() : homeView()));
+    W.typed = false;
     updateBanner();
+    if (W.sid) drawBasket();
+    if (W.busy) setBusy(true);                          // buttons drawn while a run is going start off disabled
   }
 
   function strip() {
@@ -516,11 +531,11 @@
     const pct = Math.min(100, (spent / budget) * 100);
     return h('div', { class: 'strip' },
       h('div', { class: 'meter' },
-        h('div', { class: 'meter-top' }, h('span', null, 'Estimated spend this month'), h('span', null, `${money(spent)} of ${money(budget)}`)),
+        h('div', { class: 'meter-top' }, h('span', null, 'Spent this month'), h('span', null, `${money(spent)} of ${money(budget)}`)),
         h('div', { class: 'meter-bar', role: 'img', 'aria-label': `${Math.round(pct)}% of the monthly budget used` },
           h('i', { class: pct > 80 ? 'hot' : '', style: `width:${pct}%` }))),
       h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: W.dry, onchange: (e) => { W.dry = e.target.checked; } }),
+        h('input', { type: 'checkbox', checked: W.dry, onchange: (e) => { W.dry = e.target.checked; drawBasket(); } }),
         'Test mode (fake results, no spend)'),
       h('button', { class: 'btn ghost', onclick: openSettings }, 'Connection'));
   }
@@ -537,12 +552,171 @@
       b.kind === 'busy' ? h('span', { class: 'spin' }) : null,
       h('span', null, b.text),
       b.link ? h('a', { href: b.link, target: '_blank', rel: 'noopener' }, 'View run') : null,
+      b.action ? h('button', { class: 'btn small', type: 'button', onclick: b.action.run }, b.action.label) : null,
     ].filter(Boolean));
   }
-  function setBanner(kind, text, link) { W.banner = text ? { kind, text, link } : null; updateBanner(); }
+  function setBanner(kind, text, link, action) { W.banner = text ? { kind, text, link, action } : null; updateBanner(); }
   function setBusy(b) {
     W.busy = b;
     $$('#app .act').forEach((el) => { el.disabled = b || el.dataset.off === '1'; });
+    drawBasket();
+  }
+
+  /* ------------------------------------------------------------ the basket
+     Changes to one session wait here and go to GitHub together, as one "batch" run. Kept in localStorage per session, so a
+     reload loses nothing. Each item: key (unique), slot (one item per slot: "details", "captions", "cover", "writeup" or
+     "img:<file>"), step + payload (what the pipeline gets), and label/detail/cost/file for showing it.
+     B.sent remembers what is on its way: those items stay locked until the run's results say what happened to each, so a
+     reload or a lost connection can't make the same paid change twice. */
+  const B = { sid: null, items: [], sent: null, open: false };
+  const BATCH_ORDER = { edit: 0, writeup: 1, version: 2, reprompt: 3 };
+  const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const baseName = (f) => String(f || '').split('/').pop();
+  const isSending = (it) => !!B.sent && B.sent.keys.includes(it.key);
+  const pending = (slot) => B.items.find((it) => it.slot === slot && !isSending(it));
+  const makesPicture = (it) => it.step === 'refine_image' || it.step === 'generate';
+
+  function basketLoad(sid) {
+    if (B.sid === sid) return;
+    let got = null;
+    try { got = JSON.parse(store.get('dnd_basket_' + sid) || 'null'); } catch { /* start empty */ }
+    B.sid = sid; B.items = (got && got.items) || []; B.sent = (got && got.sent) || null; B.open = false;
+  }
+  function basketSave() {
+    if (B.items.length || B.sent) store.set('dnd_basket_' + B.sid, JSON.stringify({ items: B.items, sent: B.sent }));
+    else store.del('dnd_basket_' + B.sid);
+  }
+  /* what a picture is called now: a refine, redo or switch gives its slot a new file and keeps the old one as an alternative */
+  function currentName(s, name) {
+    const im = (s.images || []).find((x) => baseName(x.file) === name || (x.versions || []).some((v) => baseName(v.file) === name));
+    return im ? baseName(im.file) : null;
+  }
+  /* bring waiting changes in line with the session as it is now; drops those whose picture is gone */
+  function basketFix(s) {
+    let dropped = 0;
+    B.items = B.items.filter((it) => {
+      if (isSending(it)) return true;
+      const p = it.payload;
+      if (it.slot === 'captions') {
+        p.captions = Object.fromEntries(Object.entries(p.captions).map(([n, c]) => [currentName(s, n), c]).filter(([n]) => n));
+        p.order = p.order.map((n) => currentName(s, n)).filter(Boolean);
+        return p.order.length > 0;
+      }
+      if (!it.file) return true;
+      const old = it.file, now = currentName(s, old);
+      if (!now || (it.step === 'version' && p.version === now)) { dropped++; return false; }
+      if (now === old) return true;
+      if (it.step === 'refine_image') { p.file = now; if (!p.from) p.from = old; }        // still starts from the picture you were looking at
+      else if (it.step === 'generate') p.prompts[0].replaces = now;
+      else if (it.step === 'version') p.file = now;
+      else if (it.step === 'reprompt') p.items[0].file = now;
+      else if (p.image_prompts) p.image_prompts = { [now]: p.image_prompts[old] };
+      else if (p.cover) p.cover = now;
+      it.file = now;
+      if (it.slot.startsWith('img:')) it.slot = 'img:' + now;
+      return true;
+    });
+    B.items = B.items.filter((it, k) => isSending(it) || !B.items.some((x, j) => j > k && x.slot === it.slot && !isSending(x)));   // the newest wins
+    basketSave();
+    return dropped;
+  }
+  function basketAdd(item) {
+    const had = pending(item.slot);
+    const it = Object.assign({ key: newKey(), cost: 0 }, item);
+    if (had) B.items[B.items.indexOf(had)] = it; else B.items.push(it);
+    basketFix(W.session);                              // the page may be showing a picture a run has just replaced
+    W.typed = false;
+    drawBasket();
+    if (!W.busy) setBanner('ok', had ? 'Updated in the basket: it replaces the change that was waiting there.' : 'Added to the basket. Add more, or send it when you are ready.');
+  }
+  function basketDrop(slot) {
+    const it = pending(slot);
+    if (it) { B.items.splice(B.items.indexOf(it), 1); basketSave(); drawBasket(); }
+    return !!it;
+  }
+
+  /* After a run: take out what was done, keep what failed (with the reason). Returns the results, or null if there are none
+     for this basket yet. Throws if GitHub can't be reached, in which case nothing is assumed. */
+  async function basketSettle() {
+    if (!B.sent) return null;
+    const r = await repoJson(`${P.base}docs/data/batches/${B.sid}.json`);
+    if (!r || r.id !== B.sent.id) return null;
+    const by = new Map((r.results || []).map((x) => [x.key, x]));
+    B.items = B.items.filter((it) => !(isSending(it) && by.get(it.key) && by.get(it.key).ok));
+    for (const it of B.items) if (isSending(it)) it.error = (by.get(it.key) || {}).error || 'This one was not reached. Send it again.';
+    B.sent = null;
+    basketSave();
+    return r;
+  }
+
+  function basketTotals() {
+    const open = B.items.filter((it) => !isSending(it)), C = W.cfg.caps;
+    const cost = open.reduce((n, it) => n + (it.cost || 0), 0), pictures = open.filter(makesPicture).length;
+    const left = (W.usage.budget_usd || C.monthly_budget_usd) - (W.usage.spent_usd || 0);
+    let stop = '';
+    if (pictures > C.max_images_per_run) stop = `At most ${C.max_images_per_run} pictures can be made in one go. Take ${pictures - C.max_images_per_run} out and send them next time.`;
+    else if (!W.dry && cost > C.per_run_budget_usd) stop = `That is over the ${money(C.per_run_budget_usd)} limit for one send. Take something out, or lower a quality.`;
+    else if (!W.dry && cost > left) stop = `That is more than what is left of this month's budget (${money(left)}).`;
+    return { open, cost, pictures, stop };
+  }
+
+  async function basketSend() {
+    if (W.busy || B.sent) return;
+    const { open, stop } = basketTotals();
+    if (!open.length || stop) return;
+    const ops = [...open].sort((a, b) => (BATCH_ORDER[a.step] ?? 9) - (BATCH_ORDER[b.step] ?? 9)).map(({ key, step, payload }) => ({ key, step, payload }));
+    const payload = { id: newKey(), ops };
+    if (JSON.stringify(payload).length > 58000) { setBanner('err', 'The basket is too big to send in one go. Take something out (a long write-up takes the most room).'); return; }
+    B.sent = { id: payload.id, at: Date.now(), keys: ops.map((o) => o.key) };
+    for (const it of open) delete it.error;
+    basketSave(); drawBasket();
+    await runStep('batch', B.sid, payload, `Sending ${ops.length} change${ops.length === 1 ? '' : 's'}`);
+    drawBasket();
+  }
+
+  function basketRow(it) {
+    const busy = isSending(it);
+    let pic = h('span', { class: 'b-icon', 'aria-hidden': 'true' }, it.step === 'writeup' ? '✎' : '✦');
+    if (it.picture) {
+      pic = h('img', { class: 'b-thumb', alt: '' });
+      const img = pic;
+      repoImage(P.base + 'docs/' + it.picture).then((u) => { img.src = u; }).catch(() => {});
+    }
+    return h('li', { class: 'b-item' + (busy ? ' sending' : '') + (it.error ? ' failed' : ''), 'data-slot': it.slot }, pic,
+      h('div', { class: 'b-text' }, h('b', null, it.label), it.detail ? h('div', { class: 'muted small b-detail' }, it.detail) : null,
+        it.error ? h('div', { class: 'note err small' }, `Failed: ${it.error}`) : null),
+      h('span', { class: 'muted small b-cost' }, it.cost ? money(it.cost) : 'free'),
+      busy ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Sending' })
+        : h('button', { class: 'b-x', type: 'button', 'aria-label': `Take out: ${it.label}`, title: 'Take out of the basket',
+          onclick: () => {
+            B.items = B.items.filter((x) => x !== it); basketSave();
+            if (['captions', 'cover', 'writeup', 'details'].includes(it.slot) && !W.typed) paint(); else drawBasket();
+          } }, '✕'));
+  }
+  function drawBasket() {
+    const box = $('#basket');
+    if (!box) return;
+    const { open, cost, pictures, stop } = basketTotals();
+    box.hidden = !B.items.length;
+    box.closest('.work').classList.toggle('has-basket', !!B.items.length);
+    if (!B.items.length) { box.replaceChildren(); return; }
+    box.classList.toggle('open', B.open);
+    const lost = B.sent && !W.busy;                    // sent earlier, outcome not known yet (the page was reloaded or lost contact)
+    const blocked = W.busy || !!B.sent || !open.length || !!stop;
+    const total = `${open.length} change${open.length === 1 ? '' : 's'} waiting · ${cost ? 'about ' + money(cost) : 'free'}`;
+    box.replaceChildren(
+      h('button', { class: 'b-head', type: 'button', 'aria-expanded': String(B.open), onclick: () => { B.open = !B.open; drawBasket(); } },
+        h('h2', null, 'Basket'), h('span', { class: 'muted small', id: 'basket-total' }, total)),
+      h('div', { class: 'b-body' },
+        h('ul', { class: 'b-list' }, B.items.map(basketRow)),
+        lost ? h('div', { class: 'note small' }, 'An earlier send may still be running, so it is locked to avoid paying twice. ',
+          h('button', { class: 'btn small', id: 'basket-check', type: 'button', onclick: () => showWorkshop(B.sid, true) }, 'Check again')) : null,
+        stop ? h('p', { class: 'note err small', id: 'basket-stop' }, stop) : null,
+        W.busy && open.length ? h('p', { class: 'muted small' }, 'You can keep adding while this runs, then send the next lot.') : null),
+      h('div', { class: 'b-foot' },
+        h('button', { class: 'btn primary', id: 'basket-send', type: 'button', disabled: blocked, onclick: basketSend },
+          `Send ${open.length} change${open.length === 1 ? '' : 's'}${cost ? ` (about ${money(cost)})` : ''}`),
+        pictures ? h('span', { class: 'muted small' }, `${pictures} new picture${pictures === 1 ? '' : 's'}`) : null));
   }
 
   /* ---- running a pipeline step through GitHub Actions ---- */
@@ -552,7 +726,17 @@
     return (await res.json()).workflow_runs || [];
   }
 
-  const PAID_STEPS = new Set(['parse', 'refine', 'prompts', 'generate']);
+  /* The work is done once the job called "run" ends; publishing to the public site carries on for another 20 seconds or so,
+     and there is no need to wait for that. Null if it can't be read: then the whole run is waited for instead. */
+  async function workJob(id) {
+    try {
+      const res = await api(`/repos/${S.repo}/actions/runs/${id}/jobs`);
+      if (!res.ok) return null;
+      return ((await res.json()).jobs || []).find((j) => j.name === 'run') || null;
+    } catch { return null; }
+  }
+
+  const PAID_STEPS = new Set(['parse', 'refine', 'prompts', 'generate', 'reprompt', 'refine_image', 'batch']);
   let unsure = null;   // a paid run that may still be going after the page lost contact with GitHub
   async function runStep(step, sid, payload, label) {
     if (W.busy) return false;
@@ -561,7 +745,7 @@
           + 'Starting another could charge you twice. Reload the page first to see whether it finished.\n\nStart another anyway?')) return false;
     setBusy(true);
     setBanner('busy', `${label}: sending to GitHub…`);
-    let sent = false;
+    let sent = false, conclusion = null;
     try {
       const before = new Set((await listRuns()).map((r) => r.id));
       sent = true;   // from here on the request may have reached GitHub even if this page never hears back
@@ -572,13 +756,14 @@
       if (res.status !== 204) {
         const why = { 401: 'The token was rejected.', 403: 'The token cannot run workflows (needs Actions: Read and write).',
                       404: 'Workflow not found, or the token has no access to this repository.', 422: 'GitHub refused the request (is the workflow on the default branch?).' }[res.status];
+        if (step === 'batch' && res.status < 500) { B.sent = null; basketSave(); }      // GitHub said no: nothing is running
         throw new Error(why || `GitHub returned HTTP ${res.status}.`);
       }
       const t0 = Date.now();
       let run = null;
       let misses = 0;
       while (Date.now() - t0 < 15 * 60 * 1000) {
-        await sleep(4000);
+        await sleep(3000);
         let runs;
         try { runs = await listRuns(); misses = 0; } catch (e) {
           // a brief network drop must not abandon a run that is still going on GitHub's side
@@ -593,14 +778,31 @@
           setBanner('busy', `${label}: waiting for GitHub to start… (${secs}s)`);
           continue;
         }
-        if (run.status === 'completed') break;
+        if (run.status === 'completed') { conclusion = run.conclusion; break; }
+        const job = await workJob(run.id);
+        if (job && job.status === 'completed') { conclusion = job.conclusion; break; }
         setBanner('busy', `${label}: running… (${secs}s)`, run.html_url);
       }
-      if (!run || run.status !== 'completed') throw new Error('Timed out waiting for the run. It may still finish; check the Actions tab.');
-      if (run.conclusion === 'success') {
+      if (!conclusion) throw new Error('Timed out waiting for the run. It may still finish; check the Actions tab.');
+      let results = null;
+      if (step === 'batch') {
+        try { results = await basketSettle(); } catch { /* handled just below */ }
+        if (!results && conclusion === 'success') throw new Error('Your changes were made, but this page could not read the results. Press "Check again" in the basket.');
+        if (!results) { B.sent = null; basketSave(); }          // refused as a whole: everything stays in the basket
+      }
+      if (conclusion === 'success') {
         unsure = null;
-        setBanner('ok', `${label}: done.`);
+        const bad = results ? results.results.filter((r) => !r.ok).length : 0;
+        if (bad) setBanner('err', `${results.results.length - bad} of ${results.results.length} changes made. ${bad === 1 ? 'The one that failed is' : 'Those that failed are'} still in the basket, with the reason.`, run.html_url);
+        else setBanner('ok', `${label}: done.`);
         setBusy(false);
+        if (step === 'batch' && (W.typed || W.sid !== sid)) {       // you are in the middle of writing something, or elsewhere: don't pull the page away
+          if (W.sid === sid) {
+            await showWorkshop(sid, true, true);
+            setBanner(W.banner.kind, W.banner.text, W.banner.link, { label: 'Show the updated page', run: () => showWorkshop(sid, true) });
+          }
+          return true;
+        }
         if (step === 'delete') location.hash = '#/workshop';
         else if (step === 'reference' || step === 'balance') { if (step === 'reference') dropRefPictures(); await showWorkshop(null, true); }
         else if (step !== 'parse') await showWorkshop(sid, true);   // a new session loads via the hash change
@@ -729,13 +931,15 @@
   }
   function spendingPanel() {
     const rows = (W.balance.history || []).slice(-10).reverse();
+    const months = Object.entries(W.usage.months || {}).sort().reverse().slice(0, 12);
     const check = h('button', { class: 'btn ghost act', type: 'button',
       onclick: () => runStep('balance', 'balance', { action: 'check' }, 'Checking real costs') }, 'Check real costs now');
     return h('div', null,
       h('div', { class: 'panel' }, h('h2', null, 'Spending'),
         h('p', { class: 'muted small' }, 'The budget caps work from our own estimates. Save your real balances here now and then, and the Workshop compares what was really charged with what it estimated, so the prices in config.json can be corrected. '
           + 'After each paid run it also asks the providers for their own figures, if their admin keys are set up. Those figures can lag by a few minutes to a few hours, and include anything else using the same account.'),
-        h('div', { class: 'row' }, check, h('span', { class: 'muted small' }, 'Free.'))),
+        h('div', { class: 'row' }, check, h('span', { class: 'muted small' }, 'Free.')),
+        months.length ? h('p', { class: 'muted small', id: 'spend-months', style: 'margin:14px 0 0' }, 'Earlier months: ', months.map(([m, usd]) => `${m} ${money(usd)}`).join(' · ')) : null),
       providerCard('anthropic'), providerCard('openai'),
       rows.length ? h('div', { class: 'panel' }, h('h2', null, 'Between saved balances'),
         h('div', { class: 'list', id: 'balance-history' }, rows.map((r) => h('div', { class: 'sess-row' },
@@ -891,11 +1095,11 @@
       'aria-current': W.stage === key ? 'step' : null, disabled: !enabled,
       onclick: () => { W.stage = key; paint(); },
     }, h('b', null, n), label);
-    return h('div', null,
+    return h('div', { class: 'work' }, h('div', { class: 'work-main', oninput: () => { W.typed = true; } },
       h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' },
         h('div', null, h('h1', { style: 'margin:0' }, s.title), h('span', { class: 'muted small' }, s.date)),
         h('div', { class: 'row' },
-          h('button', { class: 'btn ghost act', id: 'rename-btn', onclick: () => { const f = $('#rename-form'); f.hidden = !f.hidden; } }, 'Rename / change date'),
+          h('button', { class: 'btn ghost', id: 'rename-btn', onclick: () => { const f = $('#rename-form'); f.hidden = !f.hidden; } }, 'Rename / change date'),
           s.images.length ? h('a', { class: 'btn', href: `#/s/${s.id}`, style: 'text-decoration:none' }, 'View slideshow') : null,
           h('a', { class: 'btn ghost', href: '#/workshop', style: 'text-decoration:none' }, 'All sessions'))),
       renameForm(),
@@ -905,7 +1109,8 @@
         stepBtn('images', 3, 'Images', s.images.length > 0),
         stepBtn('writeup', 4, 'Write-up', true),
         stepBtn('manage', 5, 'Manage', true)),
-      W.stage === 'scenes' ? scenesStage() : W.stage === 'prompts' ? promptsStage() : W.stage === 'writeup' ? writeupStage() : W.stage === 'manage' ? manageStage() : imagesStage());
+      W.stage === 'scenes' ? scenesStage() : W.stage === 'prompts' ? promptsStage() : W.stage === 'writeup' ? writeupStage() : W.stage === 'manage' ? manageStage() : imagesStage()),
+      h('aside', { class: 'basket', id: 'basket', 'aria-label': 'Basket of changes', hidden: true }));
   }
 
   function manageStage() {
@@ -922,15 +1127,19 @@
 
   function renameForm() {
     const s = W.session;
-    const title = h('input', { type: 'text', maxlength: '100', value: s.title, 'aria-label': 'Session title' });
-    const date = h('input', { type: 'date', value: s.date, 'aria-label': 'Session date' });
-    return h('form', { class: 'panel', id: 'rename-form', hidden: true, onsubmit: async (e) => {
+    const now = (pending('details') || { payload: s }).payload;
+    const title = h('input', { type: 'text', maxlength: '100', value: now.title, 'aria-label': 'Session title' });
+    const date = h('input', { type: 'date', value: now.date, 'aria-label': 'Session date' });
+    return h('form', { class: 'panel', id: 'rename-form', hidden: true, onsubmit: (e) => {
       e.preventDefault();
       if (!title.value.trim()) { setBanner('err', 'The title can\'t be empty.'); return; }
-      await runStep('edit', s.id, { title: title.value.trim(), date: date.value }, 'Saving details');
+      const t = title.value.trim(), d = date.value;
+      $('#rename-form').hidden = true;
+      if (t === s.title && d === s.date) { basketDrop('details'); return; }
+      basketAdd({ slot: 'details', step: 'edit', payload: { title: t, date: d }, label: 'Title and date', detail: `${t} · ${fmtDate(d)}` });
     } },
       h('div', { class: 'two' }, h('label', null, 'Title', title), h('label', null, 'Session date', date)),
-      h('div', { class: 'row' }, h('button', { class: 'btn primary act', type: 'submit' }, 'Save'),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Add to basket'),
         h('span', { class: 'muted small' }, 'The web address of the session stays the same, so existing links keep working.')));
   }
 
@@ -1123,7 +1332,7 @@
       node: h('div', { class: 'img-options' },
         h('div', { class: 'two' }, h('label', null, 'Image model', model), h('label', null, 'Quality (price per picture)', q)),
         h('div', { class: 'two' }, h('label', null, 'Compression', comp), h('span', null)),
-        h('p', { class: 'muted small' }, `Prices are estimates (plus ${money(refCost())} for each reference picture sent); your OpenAI usage page has the real cost. `
+        h('p', { class: 'muted small' }, `Prices are estimates, set a little high (plus about ${money(refCost())} for each picture sent along). What a picture really cost is shown under Alternatives once it is made. `
           + 'Higher quality and less compression keep more detail. Different models can give different results.')),
     };
   }
@@ -1132,19 +1341,31 @@
     const s = W.session;
     const picks = new Set();
     const items = s.images.map((im) => ({ name: im.file.split('/').pop(), file: im.file, caption: im.caption || '',
-      scene_id: im.scene_id || '', prompt: im.prompt || '', refs: [...(im.references || [])], note: im.note || '', made: im.made || '', cover: im.cover === true,
-      versions: (im.versions || []).map((v) => ({ name: v.file.split('/').pop(), file: v.file, note: v.note || '', made: v.made || '' })) }));
+      scene_id: im.scene_id || '', prompt: im.prompt || '', refs: [...(im.references || [])], note: im.note || '', made: im.made || '', usd: im.usd, cover: im.cover === true,
+      versions: (im.versions || []).map((v) => ({ name: v.file.split('/').pop(), file: v.file, note: v.note || '', made: v.made || '', usd: v.usd })) }));
+    const reordered = pending('captions');             // show captions and order the way they will be
+    if (reordered) {
+      const at = (n) => { const k = reordered.payload.order.indexOf(n); return k < 0 ? 999 : k; };
+      items.forEach((it) => { it.caption = reordered.payload.captions[it.name] ?? it.caption; });
+      items.sort((a, b) => at(a.name) - at(b.name));
+    }
     if (W.view && !items[W.view.idx]) W.view = null;
-    const coverName = (items.find((x) => x.cover) || items[0] || {}).name;
-    const setCover = async (name) => {
+    const waitCover = pending('cover');
+    const coverName = waitCover ? waitCover.file : (items.find((x) => x.cover) || items[0] || {}).name;
+    const setCover = (name) => {
       if (!unsavedGuard()) return;
-      await runStep('edit', s.id, { cover: name }, 'Setting gallery picture');
+      const i = items.findIndex((x) => x.name === name);
+      basketAdd({ slot: 'cover', step: 'edit', payload: { cover: name }, file: name, picture: items[i].file, label: 'Gallery picture', detail: items[i].caption || `Image ${i + 1}` });
+      paint();
     };
+    /* what every change to one picture has in common; only one change per picture can wait, and a newer one replaces it */
+    const addForPicture = (it, item) => basketAdd(Object.assign({ slot: 'img:' + it.name, file: it.name, picture: it.file }, item));
+    const nth = (it) => `image ${items.indexOf(it) + 1}`;
     const orig = JSON.stringify(items.map((i) => [i.name, i.caption]));
     const isDirty = () => JSON.stringify(items.map((i) => [i.name, i.caption])) !== orig;
     const panel = h('div', { class: 'panel' });
     const unsavedGuard = () => {
-      if (isDirty()) { setBanner('err', 'Save your caption and order changes first.'); return false; }
+      if (isDirty()) { setBanner('err', 'Add your caption and order changes to the basket first.'); return false; }
       return true;
     };
 
@@ -1172,7 +1393,7 @@
             body,
             h('div', { class: 'row', style: 'margin-top:14px' },
               it.name === coverName ? h('span', { class: 'cover-tag' }, '★ Gallery picture')
-                : h('button', { class: 'btn small act set-cover', type: 'button', onclick: () => setCover(it.name) }, '☆ Use as gallery picture'),
+                : h('button', { class: 'btn small set-cover', type: 'button', onclick: () => setCover(it.name) }, '☆ Use as gallery picture'),
               h('button', { class: 'btn danger small act', type: 'button', onclick: async () => {
                 if (!confirm(`Delete this image and its ${it.versions.length} alternative(s)? This deletes the files and cannot be undone.`)) return;
                 W.view = null;
@@ -1193,18 +1414,17 @@
       const from = it.versions.length ? h('select', { id: 'refine-from', 'aria-label': 'Start from' },
         h('option', { value: '' }, 'The current picture'),
         [...it.versions].reverse().map((v) => h('option', { value: v.name }, `Earlier picture${v.made ? ' · ' + when(v.made) : ''}${v.note ? ' · ' + v.note.slice(0, 40) : ''}`))) : null;
-      const cost = () => opts.unit() + refCost() * chosen.size;
-      const go = h('button', { class: 'btn primary act', type: 'button', id: 'refine-go', onclick: async () => {
+      const cost = () => opts.unit() + refCost() * (chosen.size + 1);          // the picture itself is sent too
+      const go = h('button', { class: 'btn primary', type: 'button', id: 'refine-go', onclick: () => {
         if (!unsavedGuard()) return;
         const text = ta.value.trim();
         if (!text.replace(/^(\s*change only( this)?\s*[:\-]?\s*)+/i, '')) { setBanner('err', 'Say what should change after "Change only:".'); return; }
-        if (!confirm(`Send this picture to ${opts.values().model} with your change? About ${money(cost())} (${opts.values().quality} quality). The current picture is kept under Alternatives.`)) return;
         const payload = Object.assign({ file: it.name, instruction: text, references: [...chosen] }, opts.values());
         if (from && from.value) payload.from = from.value;
-        const ok = await runStep('refine_image', s.id, payload, 'Refining image');
-        if (ok && W.view) { W.view.tab = 'alts'; paint(); }
+        addForPicture(it, { step: 'refine_image', payload, cost: cost(), label: `Refine ${nth(it)}`,
+          detail: `${text.replace(/^(\s*change only( this)?\s*[:\-]?\s*)+/i, '')} · ${payload.quality}` });
       } }, '');
-      upd = () => { go.textContent = `Refine this picture (about ${money(cost())})`; };
+      upd = () => { go.textContent = `Add refine to basket (about ${money(cost())})`; };
       const refBoxes = W.refs.map((f) => refChoice(f, false, (e) => { e.target.checked ? chosen.add(f) : chosen.delete(f); upd(); }));
       upd();
       return h('div', { class: 'redo' },
@@ -1219,7 +1439,7 @@
     }
 
     function altsTab(it, i) {
-      const everyone = [{ name: it.name, file: it.file, note: it.note, made: it.made, current: true }, ...[...it.versions].reverse()];
+      const everyone = [{ name: it.name, file: it.file, note: it.note, made: it.made, usd: it.usd, current: true }, ...[...it.versions].reverse()];
       const lightList = everyone.map((v) => ({ url: imageUrl(v.file), caption: v.current ? 'Current picture' : (v.note || 'Earlier picture') }));
       const tiles = everyone.map((v, k) => {
         const img = h('img', { alt: v.current ? 'Current picture' : 'Earlier picture', title: 'Click to enlarge', loading: 'lazy' });
@@ -1227,12 +1447,12 @@
         img.addEventListener('click', () => openLightbox(lightList, k));
         return h('figure', { class: 'alt' + (v.current ? ' current' : ''), 'data-file': v.name, style: 'margin:0' }, img,
           h('figcaption', null,
-            h('div', { class: 'small' }, v.current ? h('b', null, 'Current') : 'Earlier', v.made ? h('span', { class: 'muted' }, ` · ${when(v.made)}`) : null),
+            h('div', { class: 'small' }, v.current ? h('b', null, 'Current') : 'Earlier', v.made ? h('span', { class: 'muted' }, ` · ${when(v.made)}`) : null, v.usd ? h('span', { class: 'muted' }, ` · cost ${money(v.usd)}`) : null),
             v.note ? h('div', { class: 'muted small' }, `Change asked: ${v.note}`) : null,
             v.current ? null : h('div', { class: 'row', style: 'margin-top:6px' },
-              h('button', { class: 'btn small act use-version', type: 'button', onclick: async () => {
+              h('button', { class: 'btn small use-version', type: 'button', onclick: () => {
                 if (!unsavedGuard()) return;
-                await runStep('version', s.id, { file: it.name, action: 'use', version: v.name }, 'Switching picture');
+                addForPicture(it, { step: 'version', payload: { file: it.name, action: 'use', version: v.name }, picture: v.file, label: `Switch ${nth(it)}`, detail: 'Use this earlier picture' });
               } }, 'Use this one'),
               h('button', { class: 'btn ghost small act del-version', type: 'button', onclick: async () => {
                 if (!confirm('Delete this alternative? The file is removed and this cannot be undone.')) return;
@@ -1263,33 +1483,31 @@
       const cost = () => gopts.unit() + refCost() * it.refs.length;
       const wish = h('input', { type: 'text', maxlength: String(W.cfg.caps.max_note_chars), 'aria-label': 'What should change in the prompt',
         placeholder: 'Optional: what should change, e.g. “make Farq the focus”' });
-      const redoBtn = h('button', { class: 'btn primary act', type: 'button', id: 'redo-go', onclick: async () => {
+      const redoBtn = h('button', { class: 'btn primary', type: 'button', id: 'redo-go', onclick: () => {
         if (!guard()) return;
-        if (!confirm(`Make a new picture from this prompt and replace this one? It costs about ${money(cost())}. The current picture is kept under Alternatives.`)) return;
-        const ok = await runStep('generate', s.id, Object.assign({ prompts: [{ scene_id: it.scene_id, caption: it.caption.trim(), prompt: it.prompt.trim(),
-          references: it.refs, replaces: it.name }] }, gopts.values()), 'Redoing image');
-        if (ok && W.view) { W.view.tab = 'alts'; paint(); }
+        addForPicture(it, { step: 'generate', cost: cost(), label: `Redo ${nth(it)}`, detail: `${it.caption || 'From its prompt'} · ${gopts.values().quality}`,
+          payload: Object.assign({ prompts: [{ scene_id: it.scene_id, prompt: it.prompt.trim(), references: [...it.refs], replaces: it.name }] }, gopts.values()) });
       } }, '');
-      updRedo = () => { redoBtn.textContent = `Redo this image (about ${money(cost())})`; };
+      updRedo = () => { redoBtn.textContent = `Add redo to basket (about ${money(cost())})`; };
       updRedo();
       return h('div', { class: 'redo' },
         h('div', { class: 'rewrite' },
           h('div', { class: 'muted small', style: 'margin-bottom:4px' }, 'Have Claude write a new prompt for this scene, using your current character descriptions and pictures. It does not make a picture; use Redo for that.'),
           wish,
           h('div', { class: 'row', style: 'margin-top:6px' },
-            h('button', { class: 'btn act rewrite-btn', type: 'button', onclick: async () => {
+            h('button', { class: 'btn rewrite-btn', type: 'button', onclick: () => {
               if (!unsavedGuard()) return;
-              await runStep('reprompt', s.id, { items: [{ file: it.name, note: wish.value.trim() }] }, 'Rewriting prompt');
+              addForPicture(it, { step: 'reprompt', payload: { items: [{ file: it.name, note: wish.value.trim() }] }, cost: 0.02, label: `Rewrite prompt of ${nth(it)}`, detail: wish.value.trim() || 'By Claude' });
             } }, 'Rewrite prompt with Claude'),
             h('span', { class: 'muted small' }, 'A cent or two. Any prompt edits below are replaced.'))),
         h('label', null, 'Prompt used for this image', ta), count,
         refBoxes.length ? h('div', null, h('div', { class: 'muted small', style: 'margin:6px 0' }, 'Reference pictures to send:'), h('div', { class: 'row' }, refBoxes)) : null,
         gopts.node,
         h('div', { class: 'row', style: 'margin-top:10px' },
-          h('button', { class: 'btn act', type: 'button', onclick: async () => {
+          h('button', { class: 'btn', type: 'button', onclick: () => {
             if (!guard()) return;
-            await runStep('edit', s.id, { image_prompts: { [it.name]: it.prompt.trim() } }, 'Saving prompt');
-          } }, 'Save prompt only'),
+            addForPicture(it, { step: 'edit', payload: { image_prompts: { [it.name]: it.prompt.trim() } }, label: `Prompt of ${nth(it)}`, detail: it.prompt.trim().slice(0, 80) });
+          } }, 'Add prompt change only'),
           redoBtn),
         h('p', { class: 'muted small' }, 'Redo makes a brand-new picture from the prompt (it does not look at the current one; use Refine for a small change). The old picture is kept under Alternatives.'));
     }
@@ -1301,14 +1519,17 @@
       if (!confirm(`Remove ${picks.size} image(s) from this session? This deletes the files, including their alternatives.`)) return;
       await runStep('remove', s.id, { files: [...picks] }, 'Removing images');
     } }, 'Remove selected');
-    const saveBtn = h('button', { class: 'btn primary act', 'data-off': '1', disabled: true, onclick: async () => {
+    const saveBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => {
       const captions = {};
       items.forEach((i) => { captions[i.name] = i.caption; });
-      await runStep('edit', s.id, { captions, order: items.map((i) => i.name) }, 'Saving captions and order');
-    } }, 'Save captions & order');
+      const same = s.images.every((im, k) => items[k] && baseName(im.file) === items[k].name && (im.caption || '') === items[k].caption);
+      if (same) basketDrop('captions');                // back to how it was: nothing to send
+      else basketAdd({ slot: 'captions', step: 'edit', payload: { captions, order: items.map((i) => i.name) }, label: 'Captions and order', detail: 'Of the images in this session' });
+      paint();
+    } }, 'Add captions & order to basket');
     function dirty() {
       const d = isDirty();
-      saveBtn.dataset.off = d ? '0' : '1'; saveBtn.disabled = W.busy || !d;
+      saveBtn.disabled = !d;
     }
     function move(i, d) {
       const j = i + d;
@@ -1346,7 +1567,7 @@
       panel.replaceChildren(h('h2', null, 'Images'), detail());
     } else {
       panel.replaceChildren(h('h2', null, 'Images'),
-        h('p', { class: 'muted' }, 'Edit captions and reorder, then save. The first image is the session\'s cover. The public slideshow updates about a minute after each change. Click a picture to enlarge it. Press "Open" on a picture to refine it, bring back an earlier version, or change its prompt.'),
+        h('p', { class: 'muted' }, 'Edit captions and reorder, then add them to the basket. The first image is the session\'s cover. The public slideshow updates about a minute after you send the basket. Click a picture to enlarge it. Press "Open" on a picture to refine it, bring back an earlier version, or change its prompt.'),
         grid,
         h('div', { class: 'sticky-bar' }, h('div', { class: 'row' }, saveBtn, removeBtn),
           h('button', { class: 'btn act', 'data-off': s.prompts.length ? null : '1', onclick: () => { W.stage = 'prompts'; paint(); }, disabled: !s.prompts.length }, 'Edit prompts / make more')));
@@ -1359,19 +1580,21 @@
     const panel = h('div', { class: 'panel' }, h('h2', null, 'Write-up'),
       h('p', { class: 'muted' }, 'Loading the stored write-up…'));
     repoText(`${P.base}docs/data/sessions/${s.id}/writeup.md`).then((t) => t ?? repoText(`${P.base}sessions/${s.id}/writeup.md`)).then((text) => {
-      const ta = h('textarea', { rows: '16', style: 'min-height:260px', maxlength: String(max), value: (text || '').trim(), 'aria-label': 'Session write-up' });
+      const waiting = (pending('writeup') || {}).payload;
+      const ta = h('textarea', { rows: '16', style: 'min-height:260px', maxlength: String(max), value: waiting ? waiting.text : (text || '').trim(), 'aria-label': 'Session write-up' });
       const count = h('div', { class: 'counter' }, '');
-      const orig = ta.value;
-      const pub = h('input', { type: 'checkbox', id: 'wu-public', checked: s.writeup_public === true });
-      const save = h('button', { class: 'btn primary act', 'data-off': '1', disabled: true, onclick: async () => {
+      let orig = ta.value, was = waiting ? waiting.public : s.writeup_public === true;
+      const pub = h('input', { type: 'checkbox', id: 'wu-public', checked: was });
+      const save = h('button', { class: 'btn primary', disabled: true, onclick: () => {
         const t = ta.value.trim();
         if (t.length < 200) { setBanner('err', 'The write-up needs at least 200 characters.'); return; }
-        await runStep('writeup', s.id, { text: t, public: pub.checked }, 'Saving write-up');
-      } }, 'Save write-up');
+        basketAdd({ slot: 'writeup', step: 'writeup', payload: { text: t, public: pub.checked }, label: 'Write-up', detail: pub.checked ? 'Shown in the public gallery' : 'Private' });
+        orig = ta.value; was = pub.checked; sync();
+      } }, 'Add write-up to basket');
       const sync = () => {
         count.textContent = `${ta.value.length} / ${max}`; count.classList.toggle('over', ta.value.length > max);
-        const ok = (ta.value !== orig || pub.checked !== (s.writeup_public === true)) && ta.value.length <= max;
-        save.dataset.off = ok ? '0' : '1'; save.disabled = W.busy || !ok;
+        const ok = (ta.value !== orig || pub.checked !== was) && ta.value.length <= max;
+        save.disabled = !ok;
       };
       ta.addEventListener('input', sync); pub.addEventListener('change', sync); sync();
       panel.replaceChildren(h('h2', null, 'Write-up'),
