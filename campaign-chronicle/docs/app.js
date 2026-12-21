@@ -57,6 +57,70 @@
   };
 
   /* ------------------------------------------------------------ GitHub API (workshop only) */
+  /* ---- bold and italics in write-ups: kept in the plain text as **bold**, *italic* and ***both*** ---- */
+  function formatted(text) {                          // text to elements; never HTML
+    const out = [], re = /(\*{1,3})([^\s*](?:[^]*?[^\s*])?)\1(?!\*)/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      out.push(text.slice(last, m.index));
+      const inner = formatted(m[2]);
+      out.push(m[1].length === 1 ? h('em', null, inner) : m[1].length === 2 ? h('strong', null, inner) : h('strong', null, h('em', null, inner)));
+      last = re.lastIndex;
+    }
+    out.push(text.slice(last));
+    return out.filter((x) => x !== '');
+  }
+  /* what was copied from Google Docs, Word or a web page, as plain text with those marks; null if nothing in it is bold or italic */
+  function pastedText(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');          // inert: runs no scripts and loads nothing
+    const lines = [[]];
+    let any = false;
+    const BLOCK = /^(P|DIV|LI|UL|OL|H[1-6]|TR|TABLE|BLOCKQUOTE|SECTION|ARTICLE)$/, GAP = /^(P|H[1-6]|UL|OL|BLOCKQUOTE)$/;
+    const newLine = (gap) => { if (lines[lines.length - 1].length) lines.push([]); if (gap && lines.length > 1 && lines[lines.length - 2].length) lines.splice(-1, 0, []); };
+    const walk = (node, bold, italic) => {
+      for (const n of node.childNodes) {
+        if (n.nodeType === 3) {
+          const t = n.nodeValue.replace(/\s+/g, ' '), runs = lines[lines.length - 1], prev = runs[runs.length - 1];
+          if (!t || (t === ' ' && !runs.length)) continue;
+          if (prev && prev.bold === bold && prev.italic === italic) prev.t += t; else runs.push({ t, bold, italic });
+        } else if (n.nodeType === 1 && !/^(STYLE|SCRIPT|META|TITLE)$/.test(n.tagName)) {
+          if (n.tagName === 'BR') { lines.push([]); continue; }
+          let b = bold || /^(B|STRONG|H[1-6])$/.test(n.tagName), i = italic || /^(I|EM)$/.test(n.tagName);
+          const w = n.style.fontWeight, s = n.style.fontStyle;               // Google Docs says it with styles, even <b style="font-weight:normal">
+          if (w) b = w === 'bold' || w === 'bolder' || parseInt(w, 10) >= 600;
+          if (s) i = s !== 'normal';
+          const block = BLOCK.test(n.tagName), gap = GAP.test(n.tagName);
+          if (block) newLine(gap);
+          walk(n, b, i);
+          if (block) newLine(gap);
+        }
+      }
+    };
+    walk(doc.body, false, false);
+    const text = lines.map((runs) => runs.map(({ t, bold, italic }) => {
+      const mark = (bold ? '**' : '') + (italic ? '*' : ''), core = t.trim();
+      if (!mark || !core || core.includes('*')) return t;
+      any = true;
+      const at = t.indexOf(core);
+      return t.slice(0, at) + mark + core + mark + t.slice(at + core.length);      // marks hug the words, spaces stay outside
+    }).join('').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return any ? text : null;
+  }
+  function keepFormatting(box) {
+    box.addEventListener('paste', (e) => {
+      const html = e.clipboardData && e.clipboardData.getData('text/html');
+      const text = html ? pastedText(html) : null;
+      if (text == null) return;                       // nothing bold or italic: let the browser paste as usual
+      e.preventDefault();
+      if (!document.execCommand('insertText', false, text)) {                // (the browser's own insert keeps Undo working)
+        box.setRangeText(text, box.selectionStart, box.selectionEnd, 'end');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    return box;
+  }
+  const FORMAT_TIP = 'Bold and italics are kept when you paste. They show here as **bold** and *italic*, and properly in the story.';
+
   async function api(path, opts = {}) {
     return fetch('https://api.github.com' + path, {
       ...opts,
@@ -271,7 +335,7 @@
       if (!res.ok) return;
       const text = (await res.text()).trim();
       if (!text || !V.open || V.session !== session) return;
-      const paras = text.split(/\n\s*\n/).map((p) => h('p', null, p.trim()));
+      const paras = text.split(/\n\s*\n/).map((p) => h('p', null, formatted(p.trim())));
       $('#viewer').append(h('div', { class: 'v-story', id: 'v-story', hidden: true, role: 'region', 'aria-label': 'Session write-up' },
         h('div', { class: 'v-story-inner' }, h('h2', null, session.title), h('p', { class: 'muted small' }, 'The write-up this session was illustrated from.'), paras,
         h('div', { class: 'v-story-end' }, h('button', { class: 'btn primary', id: 'v-story-end', type: 'button', onclick: () => { toggleStory(false); $('#v-story-btn').focus(); } }, storyLabel(true))))));
@@ -314,13 +378,20 @@
     /* the title bar and caption only fade during autoplay, and never while the mouse rests on a control; the arrows never do */
     if (V.timer) V.idle = setTimeout(() => (box.querySelector('.v-top:hover, .v-nav:hover, .v-cap:hover') ? wake() : box.classList.add('idle')), 3500);
   }
-  let touchX = null;
-  const onTouchStart = (e) => { touchX = e.changedTouches[0].clientX; wake(); };
+  /* phones: swipe, or tap the left or right half of the picture. Left alone: pinches, a zoomed-in page, long presses, buttons and the story. */
+  let touch = null;
+  const onTouchStart = (e) => {
+    wake();
+    const t = e.changedTouches[0], zoomed = window.visualViewport && window.visualViewport.scale > 1.05;
+    touch = e.touches.length > 1 || zoomed || $('#viewer').classList.contains('reading') || e.target.closest('button') ? null
+      : { x: t.clientX, y: t.clientY, at: Date.now(), onPicture: !!e.target.closest('.v-stage') };
+  };
   const onTouchEnd = (e) => {
-    if (touchX == null) return;
-    const dx = e.changedTouches[0].clientX - touchX;
-    touchX = null;
-    if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
+    if (!touch) return;
+    const from = touch, t = e.changedTouches[0], dx = t.clientX - from.x, dy = t.clientY - from.y;
+    touch = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    else if (from.onPicture && Math.abs(dx) < 12 && Math.abs(dy) < 12 && Date.now() - from.at < 500) go(t.clientX < window.innerWidth / 2 ? -1 : 1);
   };
   function onKey(e) {
     if (!V.open) return;
@@ -841,6 +912,7 @@
     const title = h('input', { type: 'text', id: 'f-title', maxlength: '100', placeholder: 'e.g. The Siege of Karrowmere', value: draft.title });
     const date = h('input', { type: 'date', id: 'f-date', value: draft.date });
     const text = h('textarea', { id: 'f-text', rows: '12', placeholder: 'Paste the session write-up here…', style: 'min-height:220px', value: draft.text });
+    keepFormatting(text);
     const counter = h('div', { class: 'counter' }, `${draft.text.length} / ${max}`);
     title.addEventListener('input', () => { draft.title = title.value; });
     date.addEventListener('input', () => { draft.date = date.value; });
@@ -866,7 +938,7 @@
       h('h1', null, 'New session'),
       h('p', { class: 'muted' }, 'Paste a write-up. Claude picks the most picturesque moments; you choose and refine them before any image is made.'),
       h('div', { class: 'two' }, h('label', null, 'Title', title), h('label', null, 'Session date', date)),
-      h('label', null, 'Write-up', text), counter,
+      h('label', null, 'Write-up', text), counter, h('p', { class: 'muted small' }, FORMAT_TIP),
       h('div', { class: 'row' }, go, h('span', { class: 'muted small' }, 'Costs a few cents. No images are made yet.')));
     return h('div', null,
       h('div', { class: 'tabs home-tabs', role: 'tablist' },
@@ -1592,6 +1664,7 @@
     repoText(`${P.base}docs/data/sessions/${s.id}/writeup.md`).then((t) => t ?? repoText(`${P.base}sessions/${s.id}/writeup.md`)).then((text) => {
       const waiting = (pending('writeup') || {}).payload;
       const ta = h('textarea', { rows: '16', style: 'min-height:260px', maxlength: String(max), value: waiting ? waiting.text : (text || '').trim(), 'aria-label': 'Session write-up' });
+      keepFormatting(ta);
       const count = h('div', { class: 'counter' }, '');
       let orig = ta.value, was = waiting ? waiting.public : s.writeup_public === true;
       const pub = h('input', { type: 'checkbox', id: 'wu-public', checked: was });
@@ -1610,7 +1683,7 @@
       panel.replaceChildren(h('h2', null, 'Write-up'),
         h('p', { class: 'muted' }, 'The original text this session was made from. Editing it is free and does not change the scenes or images already made. It is used the next time you refine scenes. '
           + 'It stays private in the studio repository unless you tick the box below.'),
-        h('label', null, 'Write-up text', ta), count,
+        h('label', null, 'Write-up text', ta), count, h('p', { class: 'muted small' }, FORMAT_TIP),
         h('label', { class: 'check', style: 'margin:0 0 6px' }, pub, 'Show this write-up in the public gallery (its opening lines on the timeline, and a "Read the story" button)'),
         h('p', { class: 'muted small' }, 'Once published it stays in the public repository\'s history, even if you untick this later.'),
         h('div', { class: 'sticky-bar' }, save));
