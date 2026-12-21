@@ -70,14 +70,14 @@
     out.push(text.slice(last));
     return out.filter((x) => x !== '');
   }
-  /* what was copied from Google Docs, Word or a web page, as plain text with those marks; null if nothing in it is bold or italic */
+  /* what was copied from Google Docs, Word or a web page, as plain text with those marks; null if nothing in it is bold, italic or a list */
   function pastedText(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');          // inert: runs no scripts and loads nothing
     const lines = [[]];
     let any = false;
     const BLOCK = /^(P|DIV|LI|UL|OL|H[1-6]|TR|TABLE|BLOCKQUOTE|SECTION|ARTICLE)$/, GAP = /^(P|H[1-6]|UL|OL|BLOCKQUOTE)$/;
     const newLine = (gap) => { if (lines[lines.length - 1].length) lines.push([]); if (gap && lines.length > 1 && lines[lines.length - 2].length) lines.splice(-1, 0, []); };
-    const walk = (node, bold, italic) => {
+    const walk = (node, bold, italic, inList, heading) => {
       for (const n of node.childNodes) {
         if (n.nodeType === 3) {
           const t = n.nodeValue.replace(/\s+/g, ' '), runs = lines[lines.length - 1], prev = runs[runs.length - 1];
@@ -87,16 +87,21 @@
           if (n.tagName === 'BR') { lines.push([]); continue; }
           let b = bold || /^(B|STRONG|H[1-6])$/.test(n.tagName), i = italic || /^(I|EM)$/.test(n.tagName);
           const w = n.style.fontWeight, s = n.style.fontStyle;               // Google Docs says it with styles, even <b style="font-weight:normal">
-          if (w) b = w === 'bold' || w === 'bolder' || parseInt(w, 10) >= 600;
+          if (w && !heading) b = w === 'bold' || w === 'bolder' || parseInt(w, 10) >= 600;
           if (s) i = s !== 'normal';
-          const block = BLOCK.test(n.tagName), gap = GAP.test(n.tagName);
-          if (block) newLine(gap);
-          walk(n, b, i);
+          const li = n.tagName === 'LI', block = BLOCK.test(n.tagName), gap = GAP.test(n.tagName) && !inList;
+          if (block && !(inList && n.tagName === 'P' && node.tagName === 'LI')) newLine(gap);
+          if (li) {
+            any = true;
+            const items = [...node.children].filter((c) => c.tagName === 'LI');
+            lines[lines.length - 1].push({ t: node.tagName === 'OL' ? `${(node.start || 1) + items.indexOf(n)}. ` : '• ', bold: false, italic: false });
+          }
+          walk(n, b, i, inList || /^(UL|OL)$/.test(n.tagName), heading || /^H[1-6]$/.test(n.tagName));    // (Docs marks the text inside a heading as normal weight)
           if (block) newLine(gap);
         }
       }
     };
-    walk(doc.body, false, false);
+    walk(doc.body, false, false, false, false);
     const text = lines.map((runs) => runs.map(({ t, bold, italic }) => {
       const mark = (bold ? '**' : '') + (italic ? '*' : ''), core = t.trim();
       if (!mark || !core || core.includes('*')) return t;
@@ -110,7 +115,7 @@
     box.addEventListener('paste', (e) => {
       const html = e.clipboardData && e.clipboardData.getData('text/html');
       const text = html ? pastedText(html) : null;
-      if (text == null) return;                       // nothing bold or italic: let the browser paste as usual
+      if (text == null) return;                       // nothing to keep: let the browser paste as usual
       e.preventDefault();
       if (!document.execCommand('insertText', false, text)) {                // (the browser's own insert keeps Undo working)
         box.setRangeText(text, box.selectionStart, box.selectionEnd, 'end');
@@ -119,7 +124,19 @@
     });
     return box;
   }
-  const FORMAT_TIP = 'Bold and italics are kept when you paste. They show here as **bold** and *italic*, and properly in the story.';
+  /* under a write-up box: the tip, and what the story will look like once there is any formatting to show */
+  function formatPreview(box) {
+    const body = h('div', { class: 'wu-preview-text', tabindex: '0' });
+    const wrap = h('div', { class: 'wu-preview' }, h('div', { class: 'muted small' }, 'How it will look in the story'), body);
+    const draw = () => {
+      const paras = box.value.trim().split(/\n\s*\n/).map((p) => h('p', null, formatted(p.trim())));
+      wrap.hidden = !paras.some((p) => p.querySelector('strong, em'));
+      body.replaceChildren(...paras);
+    };
+    box.addEventListener('input', draw);
+    draw();
+    return h('div', null, h('p', { class: 'muted small' }, 'Bold, italics, headings and lists are kept when you paste. The box shows bold as **bold** and italics as *italic*; the story shows them properly.'), wrap);
+  }
 
   async function api(path, opts = {}) {
     return fetch('https://api.github.com' + path, {
@@ -938,7 +955,7 @@
       h('h1', null, 'New session'),
       h('p', { class: 'muted' }, 'Paste a write-up. Claude picks the most picturesque moments; you choose and refine them before any image is made.'),
       h('div', { class: 'two' }, h('label', null, 'Title', title), h('label', null, 'Session date', date)),
-      h('label', null, 'Write-up', text), counter, h('p', { class: 'muted small' }, FORMAT_TIP),
+      h('label', null, 'Write-up', text), counter, formatPreview(text),
       h('div', { class: 'row' }, go, h('span', { class: 'muted small' }, 'Costs a few cents. No images are made yet.')));
     return h('div', null,
       h('div', { class: 'tabs home-tabs', role: 'tablist' },
@@ -1683,7 +1700,7 @@
       panel.replaceChildren(h('h2', null, 'Write-up'),
         h('p', { class: 'muted' }, 'The original text this session was made from. Editing it is free and does not change the scenes or images already made. It is used the next time you refine scenes. '
           + 'It stays private in the studio repository unless you tick the box below.'),
-        h('label', null, 'Write-up text', ta), count, h('p', { class: 'muted small' }, FORMAT_TIP),
+        h('label', null, 'Write-up text', ta), count, formatPreview(ta),
         h('label', { class: 'check', style: 'margin:0 0 6px' }, pub, 'Show this write-up in the public gallery (its opening lines on the timeline, and a "Read the story" button)'),
         h('p', { class: 'muted small' }, 'Once published it stays in the public repository\'s history, even if you untick this later.'),
         h('div', { class: 'sticky-bar' }, save));
