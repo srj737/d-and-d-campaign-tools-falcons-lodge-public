@@ -175,6 +175,10 @@ input:focus, textarea:focus { border-color: var(--gold); outline: none; box-shad
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); font-size: .92rem; cursor: pointer; }
 .check input { width: 18px; height: 18px; accent-color: var(--gold); margin: 0; }
+/* bold and italics in a story: colour as well as weight and slant, because the serif's own are subtle */
+.v-story-inner p strong, .wu-preview-text strong { font-weight: 700; color: #ffd772; }
+.v-story-inner p em, .wu-preview-text em { font-style: italic; color: #cdb8ff; }
+.v-story-inner p strong em, .wu-preview-text strong em { color: #ffb27a; }
 .wu-preview { margin: 0 0 16px; }
 .wu-preview-text { max-height: 280px; overflow: auto; margin-top: 6px; padding: 4px 16px; border: 1px solid rgba(212, 168, 75, .35); border-radius: 10px; background: rgba(0, 0, 0, .25); }
 .wu-preview-text p { font-family: var(--serif); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
