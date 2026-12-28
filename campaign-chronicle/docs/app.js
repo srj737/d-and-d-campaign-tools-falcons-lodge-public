@@ -222,13 +222,26 @@
         h('span', { class: 'badge' }, `✦ ${s.count} ${s.count === 1 ? 'scene' : 'scenes'}`),
         h('div', { class: 'sess-meta' }, h('h3', null, s.title))));
   }
+  /* what a one-off picture can look like on the timeline (dnd.py and publish.py have the same list) */
+  const ICONS = ['❄️', '🎄', '⭐', '🎲', '🎃', '🎂', '🔥', '🐉'];
+  const iconOf = (s) => (ICONS.includes(s.icon) ? s.icon : '⭐');
+  /* a one-off picture: just an icon on the line. A mouse or the keyboard brings up a small preview; phones get the title beside it. */
+  function sparkItem(s) {
+    return h('li', { class: 'tl-spark' },
+      h('a', { class: 'spark', href: `#/s/${s.id}`, 'aria-label': `${s.title}, a one-off picture` },
+        h('span', { class: 'spark-icon', 'aria-hidden': 'true' }, iconOf(s)),
+        h('span', { class: 'spark-title', 'aria-hidden': 'true' }, s.title),
+        h('span', { class: 'spark-pop', 'aria-hidden': 'true' },
+          s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
+          h('b', null, s.title), h('small', null, fmtDate(s.date)))));
+  }
   function timeline(list) {
     const items = [];
     let year = null, n = 0;
     for (const s of list) {
       const y = String(s.date || '').slice(0, 4);
       if (y !== year) { year = y; items.push(h('li', { class: 'tl-year' }, h('span', null, y || 'Undated'))); }
-      items.push(timelineItem(s, n++ % 2 === 1));
+      items.push(s.oneoff ? sparkItem(s) : timelineItem(s, n++ % 2 === 1));
     }
     return h('ol', { class: 'timeline' }, items);
   }
@@ -285,6 +298,7 @@
     V.returnFocus = document.activeElement;
     box.hidden = false;
     document.body.style.overflow = 'hidden';
+    box.classList.toggle('single', session.images.length === 1);      // nothing to go back or on to
     box.replaceChildren(
       h('div', { class: 'v-top' },
         h('h2', null, session.title, session.date ? h('span', { class: 'v-date' }, fmtDate(session.date)) : null),
@@ -341,7 +355,7 @@
     if (nxt) new Image().src = nxt.file;
   }
 
-  const go = (d) => { show(V.i + d); restartAuto(); };
+  const go = (d) => { if (V.session.images.length < 2) return; show(V.i + d); restartAuto(); };
 
   /* the session write-up, published next to session.json; the Story button only appears if it exists */
   const storyLabel = (open) => (open ? `🖼️ See ${V.session.images.length === 1 ? 'the picture' : V.session.images.length + ' pictures'}` : '📖 Read the story');
@@ -710,6 +724,7 @@
       else if (it.step === 'reprompt') p.items[0].file = now;
       else if (p.image_prompts) p.image_prompts = { [now]: p.image_prompts[old] };
       else if (p.cover) p.cover = now;
+      else if (p.link_preview) p.link_preview = now;
       it.file = now;
       if (it.slot.startsWith('img:')) it.slot = 'img:' + now;
       return true;
@@ -788,7 +803,7 @@
         : h('button', { class: 'b-x', type: 'button', 'aria-label': `Take out: ${it.label}`, title: 'Take out of the basket',
           onclick: () => {
             B.items = B.items.filter((x) => x !== it); basketSave();
-            if (['captions', 'cover', 'writeup', 'details'].includes(it.slot) && !W.typed) paint(); else drawBasket();
+            if (['captions', 'cover', 'preview', 'writeup', 'details'].includes(it.slot) && !W.typed) paint(); else drawBasket();
           } }, '✕'));
   }
   function drawBasket() {
@@ -959,8 +974,9 @@
       h('div', { class: 'row' }, go, h('span', { class: 'muted small' }, 'Costs a few cents. No images are made yet.')));
     return h('div', null,
       h('div', { class: 'tabs home-tabs', role: 'tablist' },
-        tabBtn('new', 'New session'), tabBtn('sessions', `Sessions (${sessions.length})`), tabBtn('references', 'Reference pictures'), tabBtn('spending', 'Spending')),
+        tabBtn('new', 'New session'), tabBtn('oneoff', 'One-off picture'), tabBtn('sessions', `Sessions (${sessions.length})`), tabBtn('references', 'Reference pictures'), tabBtn('spending', 'Spending')),
       tab === 'new' ? newPanel
+        : tab === 'oneoff' ? oneoffPanel()
         : tab === 'references' ? charsPanel()
           : tab === 'spending' ? spendingPanel()
           : sessions.length ? sessionsPanel(sessions)
@@ -1049,13 +1065,52 @@
   }
 
   /* the sessions list, in the same order as the gallery's timeline */
+  function iconPicker(value) {
+    const name = 'icon-' + newKey();
+    const node = h('div', { class: 'icon-pick', role: 'radiogroup', 'aria-label': 'Icon on the timeline' }, ICONS.map((i) =>
+      h('label', null, h('input', { type: 'radio', name, value: i, checked: i === value, 'aria-label': i }), h('span', { 'aria-hidden': 'true' }, i))));
+    return { node, value: () => (node.querySelector('input:checked') || {}).value || value };
+  }
+
+  /* one picture that belongs to no session; after this it goes through the same scene, prompt and picture steps */
+  function oneoffPanel() {
+    const max = W.cfg.caps.max_oneoff_chars || 1000;
+    const draft = W.oneoff || (W.oneoff = { title: '', date: new Date().toISOString().slice(0, 10), text: '', icon: ICONS[0] });
+    const title = h('input', { type: 'text', id: 'o-title', maxlength: '100', placeholder: 'e.g. Midwinter at Falcon\'s Lodge', value: draft.title });
+    const date = h('input', { type: 'date', id: 'o-date', value: draft.date });
+    const text = h('textarea', { id: 'o-text', rows: '5', maxlength: String(max), value: draft.text,
+      placeholder: 'e.g. Imrick, Farq, Dander, Magnus and Vitrum squeezed around the fire at Falcon\'s Lodge, paper crowns on, Terry asleep in a stocking' });
+    const icon = iconPicker(draft.icon);
+    const keep = () => Object.assign(draft, { title: title.value, date: date.value, text: text.value, icon: icon.value() });
+    const go = h('button', { class: 'btn primary act', id: 'o-go', onclick: async () => {
+      keep();
+      const t = title.value.trim(), w = text.value.trim();
+      if (!t) { setBanner('err', 'Give the picture a title.'); return; }
+      if (w.length < 10) { setBanner('err', 'Describe the picture in a sentence or two.'); return; }
+      const day = date.value || new Date().toISOString().slice(0, 10);
+      const sid = `${day}-${slug(t)}-${Math.random().toString(36).slice(2, 6)}`;
+      const ok = await runStep('parse', sid, { oneoff: true, title: t, date: day, writeup: w, icon: icon.value() }, 'Setting the scene');
+      if (ok) { W.oneoff = null; W.homeTab = 'sessions'; location.hash = `#/workshop/${sid}`; }
+    } }, 'Set the scene');
+    const panel = h('div', { class: 'panel' },
+      h('h1', null, 'One-off picture'),
+      h('p', { class: 'muted' }, 'A single picture that isn\'t from a session: a festive scene, a group portrait, a birthday. It sits on the timeline as a small icon that opens the picture.'),
+      h('div', { class: 'two' }, h('label', null, 'Title', title), h('label', null, 'Date (its place on the timeline)', date)),
+      h('label', null, 'What should it show?', text),
+      h('p', { class: 'muted small' }, `Name everyone you want in it, so their reference pictures are used (up to ${refCap({ oneoff: true })} in one picture). Your description stays private.`),
+      h('div', { class: 'icon-label' }, 'Icon on the timeline'), icon.node,
+      h('div', { class: 'row' }, go, h('span', { class: 'muted small' }, 'Costs about a cent. You check the scene and the prompt before any picture is made.')));
+    panel.addEventListener('input', keep);
+    return panel;
+  }
+
   function sessionsPanel(sessions) {
     return h('div', { class: 'panel' }, h('h2', null, 'Sessions'),
       h('p', { class: 'muted small' }, 'Newest session date first, like the gallery\'s timeline. To move a session, open it and press "Rename / change date". A title starting with "TEST" keeps a session out of the gallery unless someone presses "show tests" at the bottom of it.'),
       h('div', { class: 'list' }, byTime(sessions).map((x) => h('div', { class: 'sess-row', 'data-id': x.id },
         h('a', { href: `#/workshop/${x.id}` },
-          h('span', null, h('b', null, x.title), ' ', h('span', { class: 'muted small' }, fmtDate(x.date))),
-          h('span', { class: 'chip ' + (x.count ? 'gold' : '') }, x.count ? `${x.count} images` : x.status))))));
+          h('span', null, x.oneoff ? iconOf(x) + ' ' : null, h('b', null, x.title), ' ', h('span', { class: 'muted small' }, fmtDate(x.date))),
+          h('span', { class: 'chip ' + (x.count ? 'gold' : '') }, x.oneoff ? (x.count ? 'one-off' : 'one-off, no picture yet') : x.count ? `${x.count} images` : x.status))))));
   }
 
   function charsPanel() {
@@ -1196,18 +1251,18 @@
     }, h('b', null, n), label);
     return h('div', { class: 'work' }, h('div', { class: 'work-main', oninput: () => { W.typed = true; } },
       h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:12px' },
-        h('div', null, h('h1', { style: 'margin:0' }, s.title), h('span', { class: 'muted small' }, s.date)),
+        h('div', null, h('h1', { style: 'margin:0' }, s.oneoff ? iconOf(s) + ' ' : null, s.title), h('span', { class: 'muted small' }, s.date)),
         h('div', { class: 'row' },
-          h('button', { class: 'btn ghost', id: 'rename-btn', onclick: () => { const f = $('#rename-form'); f.hidden = !f.hidden; } }, 'Rename / change date'),
+          h('button', { class: 'btn ghost', id: 'rename-btn', onclick: () => { const f = $('#rename-form'); f.hidden = !f.hidden; } }, s.oneoff ? 'Change title, date or icon' : 'Rename / change date'),
           s.images.length ? h('a', { class: 'btn', href: `#/s/${s.id}`, style: 'text-decoration:none' }, 'View slideshow') : null,
           h('a', { class: 'btn ghost', href: '#/workshop', style: 'text-decoration:none' }, 'All sessions'))),
       renameForm(),
       h('div', { class: 'steps' },
-        stepBtn('scenes', 1, 'Scenes', true),
-        stepBtn('prompts', 2, 'Prompts', s.prompts.length > 0),
-        stepBtn('images', 3, 'Images', s.images.length > 0),
-        stepBtn('writeup', 4, 'Write-up', true),
-        stepBtn('manage', 5, 'Manage', true)),
+        stepBtn('scenes', 1, s.oneoff ? 'Scene' : 'Scenes', true),
+        stepBtn('prompts', 2, s.oneoff ? 'Prompt' : 'Prompts', s.prompts.length > 0),
+        stepBtn('images', 3, s.oneoff ? 'Picture' : 'Images', s.images.length > 0),
+        s.oneoff ? null : stepBtn('writeup', 4, 'Write-up', true),
+        stepBtn('manage', s.oneoff ? 4 : 5, 'Manage', true)),
       W.stage === 'scenes' ? scenesStage() : W.stage === 'prompts' ? promptsStage() : W.stage === 'writeup' ? writeupStage() : W.stage === 'manage' ? manageStage() : imagesStage()),
       h('aside', { class: 'basket', id: 'basket', 'aria-label': 'Basket of changes', hidden: true }));
   }
@@ -1224,20 +1279,25 @@
         } }, 'Delete session')));
   }
 
+  const refCap = (s) => (s.oneoff && W.cfg.caps.max_references_oneoff) || W.cfg.caps.max_references_per_image;
+
   function renameForm() {
     const s = W.session;
     const now = (pending('details') || { payload: s }).payload;
     const title = h('input', { type: 'text', maxlength: '100', value: now.title, 'aria-label': 'Session title' });
     const date = h('input', { type: 'date', value: now.date, 'aria-label': 'Session date' });
+    const icon = s.oneoff ? iconPicker(now.icon || iconOf(s)) : null;
     return h('form', { class: 'panel', id: 'rename-form', hidden: true, onsubmit: (e) => {
       e.preventDefault();
       if (!title.value.trim()) { setBanner('err', 'The title can\'t be empty.'); return; }
       const t = title.value.trim(), d = date.value;
       $('#rename-form').hidden = true;
-      if (t === s.title && d === s.date) { basketDrop('details'); return; }
-      basketAdd({ slot: 'details', step: 'edit', payload: { title: t, date: d }, label: 'Title and date', detail: `${t} · ${fmtDate(d)}` });
+      if (t === s.title && d === s.date && (!icon || icon.value() === iconOf(s))) { basketDrop('details'); return; }
+      basketAdd({ slot: 'details', step: 'edit', payload: Object.assign({ title: t, date: d }, icon ? { icon: icon.value() } : {}),
+        label: icon ? 'Title, date and icon' : 'Title and date', detail: `${icon ? icon.value() + ' ' : ''}${t} · ${fmtDate(d)}` });
     } },
       h('div', { class: 'two' }, h('label', null, 'Title', title), h('label', null, 'Session date', date)),
+      icon ? icon.node : null,
       h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Add to basket'),
         h('span', { class: 'muted small' }, 'The web address of the session stays the same, so existing links keep working.')));
   }
@@ -1260,7 +1320,7 @@
           pictured.has(sc.id) ? h('span', { class: 'chip has-pic', title: 'A picture was already made from this scene' }, '✓ has a picture') : null),
         h('div', { class: 'scene-tools' },
           h('label', { class: 'grow' }, 'Notes for Claude', note),
-          h('label', { class: 'check' }, reroll, 'Swap for a different moment (Claude picks)')));
+          s.oneoff ? null : h('label', { class: 'check' }, reroll, 'Swap for a different moment (Claude picks)')));
       card._note = note; card._reroll = reroll;
       return card;
     });
@@ -1286,16 +1346,16 @@
       box.append(open);
       return box;
     };
-    const room = s.scenes.length < maxTotal;
+    const room = s.scenes.length < maxTotal && !s.oneoff;
     const stream = [];
     if (room) stream.push(slot(null));
     cards.forEach((c, i) => { stream.push(c); if (room) stream.push(slot(s.scenes[i].id)); });
     const refineBtn = h('button', { class: 'btn act', onclick: async () => {
       const notes = {}, reroll = [];
       cards.forEach((c) => { const n = c._note.value.trim(); if (n) notes[c.dataset.id] = n; if (c._reroll.checked) reroll.push(c.dataset.id); });
-      if (!Object.keys(notes).length && !reroll.length) { setBanner('err', 'Add a note to a scene, or tick “Replace” on one, then refine.'); return; }
+      if (!Object.keys(notes).length && !reroll.length) { setBanner('err', s.oneoff ? 'Write a note about what to change first.' : 'Add a note to a scene, or tick “Replace” on one, then refine.'); return; }
       await runStep('refine', s.id, { notes, reroll }, 'Refining scenes');
-    } }, 'Refine marked scenes');
+    } }, s.oneoff ? 'Apply my note' : 'Refine marked scenes');
     const nextBtn = h('button', { class: 'btn primary act', onclick: async () => {
       const ids = s.scenes.map((x) => x.id).filter((id) => W.selected.has(id));
       if (!ids.length) { setBanner('err', 'Choose at least one scene.'); return; }
@@ -1311,9 +1371,10 @@
     }
     sync();
     return h('div', { class: 'panel' },
-      h('h2', null, 'Choose and refine the scenes'),
-      pictured.size ? h('p', { class: 'note' }, `${pictured.size} of these scenes already have pictures, and they are safe: writing prompts and making images only adds new pictures. Tick just the new moment(s), then write prompts for them. Existing pictures are on the Images tab, where you can also reorder them.`) : null,
-      h('p', { class: 'muted' }, `Tick the moments you want illustrated (up to ${max}). Add notes or ask for a replacement, then refine, or use "+ Add a moment here" to describe one of your own. Each costs a cent or two.`),
+      h('h2', null, s.oneoff ? 'Check the scene' : 'Choose and refine the scenes'),
+      pictured.size && !s.oneoff ? h('p', { class: 'note' }, `${pictured.size} of these scenes already have pictures, and they are safe: writing prompts and making images only adds new pictures. Tick just the new moment(s), then write prompts for them. Existing pictures are on the Images tab, where you can also reorder them.`) : null,
+      h('p', { class: 'muted' }, s.oneoff ? 'This is how Claude read your description. Everyone listed is matched to their reference picture. Add a note to change something (about a cent), or carry on to the prompt.'
+        : `Tick the moments you want illustrated (up to ${max}). Add notes or ask for a replacement, then refine, or use "+ Add a moment here" to describe one of your own. Each costs a cent or two.`),
       stream,
       h('div', { class: 'sticky-bar' }, h('div', { class: 'row' }, refineBtn, hint), nextBtn));
   }
@@ -1440,7 +1501,7 @@
     const s = W.session;
     const picks = new Set();
     const items = s.images.map((im) => ({ name: im.file.split('/').pop(), file: im.file, caption: im.caption || '',
-      scene_id: im.scene_id || '', prompt: im.prompt || '', refs: [...(im.references || [])], note: im.note || '', made: im.made || '', usd: im.usd, cover: im.cover === true,
+      scene_id: im.scene_id || '', prompt: im.prompt || '', refs: [...(im.references || [])], note: im.note || '', made: im.made || '', usd: im.usd, cover: im.cover === true, preview: im.link_preview === true,
       versions: (im.versions || []).map((v) => ({ name: v.file.split('/').pop(), file: v.file, note: v.note || '', made: v.made || '', usd: v.usd })) }));
     const reordered = pending('captions');             // show captions and order the way they will be
     if (reordered) {
@@ -1450,6 +1511,16 @@
     }
     if (W.view && !items[W.view.idx]) W.view = null;
     const waitCover = pending('cover');
+    const waitPreview = pending('preview');
+    const previewName = waitPreview ? waitPreview.file : (items.find((x) => x.preview) || {}).name;
+    const setPreview = (name) => {
+      if (!unsavedGuard()) return;
+      const i = items.findIndex((x) => x.name === name);
+      basketAdd({ slot: 'preview', step: 'edit', payload: { link_preview: name }, file: name, picture: items[i].file, label: 'Link preview', detail: 'Shown in chats when someone shares the site\'s link' });
+      paint();
+    };
+    const previewMark = (it) => (it.name === previewName ? h('div', { class: 'cover-tag preview-tag' }, '🔗 Link preview')
+      : h('button', { class: 'btn ghost small set-preview', type: 'button', title: 'Show this picture in WhatsApp, Discord and so on when someone shares the site\'s link', onclick: () => setPreview(it.name) }, '🔗 Use as link preview'));
     const coverName = waitCover ? waitCover.file : (items.find((x) => x.cover) || items[0] || {}).name;
     const setCover = (name) => {
       if (!unsavedGuard()) return;
@@ -1493,6 +1564,7 @@
             h('div', { class: 'row', style: 'margin-top:14px' },
               it.name === coverName ? h('span', { class: 'cover-tag' }, '★ Gallery picture')
                 : h('button', { class: 'btn small set-cover', type: 'button', onclick: () => setCover(it.name) }, '☆ Use as gallery picture'),
+              previewMark(it),
               h('button', { class: 'btn danger small act', type: 'button', onclick: async () => {
                 if (!confirm(`Delete this image and its ${it.versions.length} alternative(s)? This deletes the files and cannot be undone.`)) return;
                 W.view = null;
@@ -1531,7 +1603,7 @@
         h('label', null, 'What should change?', ta),
         opts.node,
         from ? h('label', null, 'Start from', from) : null,
-        refBoxes.length ? h('div', null, h('div', { class: 'muted small', style: 'margin:8px 0' }, `Optional: also send reference pictures (up to ${W.cfg.caps.max_references_per_image}) to copy a look from:`),
+        refBoxes.length ? h('div', null, h('div', { class: 'muted small', style: 'margin:8px 0' }, `Optional: also send reference pictures (up to ${refCap(s)}) to copy a look from:`),
           h('div', { class: 'row' }, refBoxes)) : null,
         h('div', { class: 'row', style: 'margin-top:10px' }, go),
         h('p', { class: 'muted small' }, 'The current picture is kept under Alternatives, so you can go back if the result is worse.'));
@@ -1651,6 +1723,7 @@
           h('figcaption', null, cap,
             it.name === coverName ? h('div', { class: 'cover-tag' }, '★ Gallery picture')
               : h('button', { class: 'btn ghost small set-cover', type: 'button', onclick: () => setCover(it.name) }, '☆ Use as gallery picture'),
+            previewMark(it),
             h('button', { class: 'btn small open-image', type: 'button', onclick: () => {
               if (!unsavedGuard()) return;
               W.view = { idx: i, tab: 'refine' }; paint();
