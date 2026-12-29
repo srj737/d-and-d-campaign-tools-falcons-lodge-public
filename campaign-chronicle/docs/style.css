@@ -94,19 +94,29 @@ main { outline: none; }
 .tl-spark { position: relative; z-index: 2; display: flex; justify-content: center; margin: 0 0 32px; }
 .tl-spark:hover, .tl-spark:focus-within { z-index: 6; }
 .tl-spark + .tl-year { margin-top: 34px; }
-.spark { position: relative; display: block; text-decoration: none; color: var(--gold2); }
+.spark { --sway: 12px; position: relative; display: block; text-decoration: none; color: var(--gold2); }
 /* a cut-out sticker lifted off the page: pale edge, tilt, and a shadow on the "ground" that shrinks as it rises.
-   It pops in once, when first scrolled to (sparkItem() adds .in), then only drifts */
-.spark-icon { position: relative; display: grid; place-items: center; width: 60px; height: 62px; font-size: 2.6rem; opacity: 0; line-height: 1; rotate: -8deg; transition: scale .25s cubic-bezier(.3, 1.8, .5, 1), rotate .25s;
+   It pops in once, when first scrolled to (sparkItem() adds .in), then only sways slowly from side to side (--sway, less on phones) and holds still when pointed at */
+.spark-icon { position: relative; display: grid; place-items: center; width: 60px; height: 62px; font-size: 2.6rem; opacity: 0; line-height: 1; transition: scale .25s cubic-bezier(.3, 1.8, .5, 1);
   filter: drop-shadow(1.5px 0 0 #fffaf0) drop-shadow(-1.5px 0 0 #fffaf0) drop-shadow(0 1.5px 0 #fffaf0) drop-shadow(0 -1.5px 0 #fffaf0) drop-shadow(0 7px 6px rgba(0, 0, 0, .75)) drop-shadow(0 0 12px rgba(255, 190, 80, .55)); }
 .spark::before { content: ""; position: absolute; left: 9px; top: 61px; width: 42px; height: 10px; opacity: 0; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .85), transparent); }
-.spark.in .spark-icon { opacity: 1; animation: spark-in .7s .25s backwards, spark 5s 1s ease-in-out infinite; }
-.spark.in::before { opacity: .9; animation: spark-ground-in .7s .25s backwards, spark-ground 5s 1s ease-in-out infinite; }
+.spark.in .spark-icon { opacity: 1; animation: spark-in .7s .25s backwards, spark 7s .95s infinite; }
+.spark.in::before { opacity: .9; animation: spark-ground-in .7s .25s backwards, spark-ground 7s .95s infinite; }
 @keyframes spark-in { 0% { scale: 0; opacity: 0; rotate: -40deg; } 55% { scale: 1.18; opacity: 1; rotate: 2deg; } 78% { scale: .95; } }
 @keyframes spark-ground-in { 0% { scale: 0; opacity: 0; } }
-@keyframes spark { 50% { translate: 0 -4px; } }
-@keyframes spark-ground { 50% { scale: .82; opacity: .65; } }
-.spark:hover .spark-icon, .spark:focus-visible .spark-icon { scale: 1.16; rotate: 4deg; }
+/* out slows down, back speeds up: a pendulum, with no stop in the middle */
+@keyframes spark {
+  0%, 50%, 100% { translate: 0 0; rotate: 0deg; animation-timing-function: ease-out; }
+  25% { translate: calc(-1 * var(--sway)) -2px; rotate: -9deg; animation-timing-function: ease-in; }
+  75% { translate: var(--sway) -2px; rotate: 9deg; animation-timing-function: ease-in; }
+}
+@keyframes spark-ground {
+  0%, 50%, 100% { translate: 0 0; animation-timing-function: ease-out; }
+  25% { translate: calc(-1 * var(--sway)) 0; animation-timing-function: ease-in; }
+  75% { translate: var(--sway) 0; animation-timing-function: ease-in; }
+}
+.spark:hover .spark-icon, .spark:focus-visible .spark-icon { scale: 1.16; }
+.spark:hover .spark-icon, .spark:hover::before, .spark:focus-visible .spark-icon, .spark:focus-visible::before { animation-play-state: running, paused; }
 .spark-title { display: none; }
 .spark-pop { position: absolute; left: calc(100% + 16px); top: 50%; width: 280px; padding: 8px 8px 10px; border-radius: 12px; background: var(--card); border: 1px solid rgba(212, 168, 75, .6); box-shadow: 0 14px 40px rgba(0, 0, 0, .65); text-align: center; opacity: 0; visibility: hidden; transform: translate(-8px, -50%); transition: opacity .18s, transform .18s, visibility .18s; pointer-events: none; }
 .spark-pop img { display: block; width: 100%; height: auto; border-radius: 7px; margin-bottom: 8px; }
@@ -120,7 +130,7 @@ main { outline: none; }
 }
 @media (max-width: 720px) {
   .tl-spark { justify-content: flex-start; margin-left: -21px; }
-  .spark { padding-right: 8px; }
+  .spark { --sway: 4px; padding-right: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .spark.in .spark-icon, .spark.in::before { animation: none; } .spark-icon, .spark-pop { transition: none; } }
 .viewer.single .v-nav, .viewer.single #v-count, .viewer.single #v-play { display: none; }
