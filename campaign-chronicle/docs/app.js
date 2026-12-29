@@ -227,13 +227,18 @@
   const iconOf = (s) => (ICONS.includes(s.icon) ? s.icon : '⭐');
   /* a one-off picture: just an icon on the line. A mouse or the keyboard brings up a small preview; phones get the title beside it. */
   function sparkItem(s) {
-    return h('li', { class: 'tl-spark' },
-      h('a', { class: 'spark', href: `#/s/${s.id}`, 'aria-label': `${s.title}, a one-off picture` },
+    const link = h('a', { class: 'spark', href: `#/s/${s.id}`, 'aria-label': `${s.title}, a one-off picture` },
         h('span', { class: 'spark-icon', 'aria-hidden': 'true' }, iconOf(s)),
         h('span', { class: 'spark-title', 'aria-hidden': 'true' }, s.title),
         h('span', { class: 'spark-pop', 'aria-hidden': 'true' },
           s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
-          h('b', null, s.title), h('small', null, fmtDate(s.date)))));
+          h('b', null, s.title), h('small', null, fmtDate(s.date))));
+    // it pops in the first time it is scrolled to
+    if (window.IntersectionObserver) {
+      const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { link.classList.add('in'); seen.disconnect(); } }, { threshold: .6 });
+      seen.observe(link);
+    } else link.classList.add('in');
+    return h('li', { class: 'tl-spark' }, link);
   }
   function timeline(list) {
     const items = [];
