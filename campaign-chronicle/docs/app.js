@@ -210,31 +210,28 @@
   const byTime = (list) => [...list].sort((a, b) => (isTest(a) - isTest(b))
     || String(b.date || '').localeCompare(String(a.date || '')) || String(b.updated || '').localeCompare(String(a.updated || '')));
 
-  /* a row of the session's other pictures under its card; each opens the slideshow there, the last one says how many are left */
+  /* A few tiny pictures under the card, only a hint that there are more. Always opens the slideshow from the start, never part-way
+     through the story; hidden from keyboards and screen readers because the card and the button do the same. */
   function moreStrip(s) {
     if (!s.more || !s.more.length) return null;
     const left = s.count - 1 - s.more.length;             // not shown at all
-    return h('div', { class: 'more' }, s.more.map((m, i) => {
-      const rest = left > 0 && i === s.more.length - 1 ? left + 1 : 0;
-      return h('a', { href: `#/s/${s.id}/${m.n}`, 'aria-label': rest ? `${rest} more pictures from ${s.title}` : `Picture ${m.n} of ${s.count} from ${s.title}` },
-        h('img', { src: m.thumb, alt: '', loading: 'lazy', decoding: 'async', width: '320', height: '213' }),
-        rest ? h('span', { 'aria-hidden': 'true' }, `+${rest}`) : null);
-    }));
+    return h('a', { class: 'more', href: `#/s/${s.id}`, tabindex: '-1', 'aria-hidden': 'true' },
+      s.more.map((m) => h('img', { src: m.thumb, alt: '', loading: 'lazy', decoding: 'async', width: '320', height: '213' })),
+      left > 0 ? h('span', null, `+${left}`) : null);
   }
   function timelineItem(s, flip) {
     return h('li', { class: 'tl-item' + (flip ? ' flip' : '') },
       h('div', { class: 'tl-side' },
         h('span', { class: 'sess-date' }, fmtDate(s.date)),
-        s.teaser ? h('div', { class: 'tl-story' },             // only sessions with a public write-up have one (publish.py)
-          h('p', null, s.teaser),
-          h('a', { class: 'btn small read-story', href: `#/s/${s.id}/story`, 'aria-label': `Read the story of ${s.title}` }, '📖 Read the story')) : null),
+        s.teaser ? h('div', { class: 'tl-story' }, h('p', null, s.teaser)) : null,      // only sessions with a public write-up have one (publish.py)
+        h('div', { class: 'tl-acts' },
+          h('a', { class: 'btn small see-pics', href: `#/s/${s.id}`, 'aria-label': `See the pictures of ${s.title}` }, s.count === 1 ? '🖼️ See the picture' : `🖼️ See ${s.count} pictures`),
+          s.teaser ? h('a', { class: 'btn small read-story', href: `#/s/${s.id}/story`, 'aria-label': `Read the story of ${s.title}` }, '📖 Read the story') : null)),
       h('div', { class: 'tl-card' },
-        /* two more of its pictures peek out from behind the card, like a pile of prints */
-        (s.more || []).slice(0, 2).map((m) => h('img', { class: 'peek', src: m.thumb, alt: '', 'aria-hidden': 'true', decoding: 'async' })),
         h('a', { class: 'sess', href: `#/s/${s.id}` },
-        s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
-        h('span', { class: 'badge' }, `🖼️ ${s.count} ${s.count === 1 ? 'picture' : 'pictures'}`),
-        h('div', { class: 'sess-meta' }, h('h3', null, s.title))),
+          s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
+          h('span', { class: 'badge' }, `🖼️ ${s.count} ${s.count === 1 ? 'picture' : 'pictures'}`),
+          h('div', { class: 'sess-meta' }, h('h3', null, s.title))),
         moreStrip(s)));
   }
   /* what a one-off picture can look like on the timeline (dnd.py and publish.py have the same list) */
