@@ -227,7 +227,7 @@
         h('div', { class: 'tl-acts' },
           h('a', { class: 'btn small see-pics', href: `#/s/${s.id}`, 'aria-label': `See the pictures of ${s.title}` }, s.count === 1 ? '🖼️ See the picture' : `🖼️ See ${s.count} pictures`),
           s.teaser ? h('a', { class: 'btn small read-story', href: `#/s/${s.id}/story`, 'aria-label': `Read the story of ${s.title}` }, '📖 Read the story') : null)),
-      h('div', { class: 'tl-card' },
+      h('div', { class: 'tl-card' + (s.count > 1 ? ' pile' : '') },
         h('a', { class: 'sess', href: `#/s/${s.id}` },
           s.cover ? h('img', { src: s.thumb || s.cover, alt: '', loading: 'lazy', decoding: 'async', width: '640', height: '427' }) : null,
           h('span', { class: 'badge' }, `🖼️ ${s.count} ${s.count === 1 ? 'picture' : 'pictures'}`),
