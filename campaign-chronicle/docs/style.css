@@ -186,6 +186,7 @@ main { outline: none; }
 .v-top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; position: relative; flex: none; z-index: 5; transition: opacity .3s; }
 .v-top h2 { margin: 0; font-size: 1.05rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .v-count { color: var(--mute); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.v-snow { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
 .v-stage { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; }
 .v-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .35s ease; }
 .v-stage img.fade { opacity: 0; }

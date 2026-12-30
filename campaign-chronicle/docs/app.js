@@ -289,6 +289,38 @@
   /* ------------------------------------------------------------ slideshow viewer */
   const V = { open: false, session: null, i: 0, timer: null, idle: null, returnFocus: null };
 
+  /* Snow for a wintry one-off. The canvas lies behind the picture, so it only ever shows in the black around it. */
+  const SNOWY = ['🎄', '❄️'];
+  function snowfall() {
+    const el = h('canvas', { class: 'v-snow', 'aria-hidden': 'true' }), ctx = el.getContext('2d');
+    let w = 0, high = 0, last = 0, flakes = [];
+    const flake = (y) => { const near = Math.random();      // near flakes are bigger, brighter and faster
+      return { x: Math.random() * w, y, r: 0.8 + near * 2, v: 18 + near * 34, a: 0.35 + near * 0.5, p: Math.random() * 7, s: 6 + Math.random() * 12 }; };
+    function fit() {
+      const d = Math.min(window.devicePixelRatio || 1, 2);
+      w = el.clientWidth; high = el.clientHeight;
+      el.width = w * d; el.height = high * d;
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      ctx.fillStyle = '#fff';
+      flakes = Array.from({ length: Math.min(260, Math.round(w * high / 5000)) }, () => flake(Math.random() * high));
+    }
+    function frame(now) {
+      if (!el.isConnected) return;                          // the viewer was closed
+      if (el.clientWidth !== w || el.clientHeight !== high) fit();
+      const dt = Math.min((now - last) / 1000, 0.05); last = now;
+      ctx.clearRect(0, 0, w, high);
+      for (const f of flakes) {
+        f.y += f.v * dt; f.p += dt * 0.7;
+        if (f.y > high + 4) Object.assign(f, flake(-4));
+        ctx.globalAlpha = f.a;
+        ctx.beginPath(); ctx.arc(f.x + Math.sin(f.p) * f.s, f.y, f.r, 0, 6.3); ctx.fill();
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    return el;
+  }
+
   async function openViewer(sid, start, story) {
     const box = $('#viewer');
     let session;
@@ -318,6 +350,7 @@
         h('button', { class: 'icon-btn v-nav prev', 'aria-label': 'Previous image', onclick: () => go(-1) }, '‹'),
         h('button', { class: 'icon-btn v-nav next', 'aria-label': 'Next image', onclick: () => go(1) }, '›')),
       h('div', { class: 'v-cap' }, h('p', { id: 'v-text' }), h('div', { class: 'v-dots', id: 'v-dots' })));
+    if (session.oneoff && SNOWY.includes(session.icon) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) box.prepend(snowfall());
     show(Math.min(Math.max(start || 0, 0), session.images.length - 1), true);
     loadStory(session, story);
     $('#v-close').focus();
